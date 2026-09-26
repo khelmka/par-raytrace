@@ -1,0 +1,10 @@
+{
+  "cmake.useCMakePresets": "always",
+  "cmake.configureOnOpen": true,
+  "C_Cpp.default.configurationProvider": "ms-vscode.cmake-tools",
+  "C_Cpp.intelliSenseEngine": "default",
+  "cmake.cmakePath": "c:/msys64/mingw64/bin/cmake.exe",
+  "cmake.environment": {
+    "PATH": "C:/msys64/mingw64/bin;${env:PATH}"
+  }
+}
