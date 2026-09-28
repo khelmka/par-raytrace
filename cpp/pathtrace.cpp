@@ -11,6 +11,13 @@
 // Project includes
 #include <tira/graphics/camera.h>
 
+#include "Object/Light.h"
+#include "Object/Material.h"
+#include "Object/Object.h"
+#include "Object/Ray.h"
+#include "Object/Sphere.h"
+#include "Object/Utils.h"
+
 extern std::vector<unsigned char> image_buffer;
 extern size_t s_exp;
 
@@ -20,139 +27,7 @@ inline constexpr glm::vec3 kAxisX(1.f, 0.f, 0.f);
 inline constexpr glm::vec3 kAxisY(0.f, 1.f, 0.f);
 inline constexpr glm::vec3 kAxisZ(0.f, 0.f, 1.f);
 
-namespace utils {
-namespace detail {
-std::random_device rd;
-std::mt19937 gen(rd());
-std::uniform_real_distribution<float> dis(-1.f, 1.f);
-}  // namespace detail
-
-float randomUnit() noexcept {
-  return detail::dis(detail::gen);
-}
-
-const auto randomUnitVec = []() {
-  glm::vec3 next(utils::randomUnit(), utils::randomUnit(), utils::randomUnit());
-  return glm::normalize(next);
-};
-
-glm::mat3 computeLocalRotation(glm::vec3 p0, glm::vec3 p1) noexcept {
-  // find rotation matrix that gets a z axis normal vector to the given normal vector
-  glm::mat3x3 R;
-  // row, col
-  R[0][0] = p0.x * p1.x;
-  R[0][1] = p0.y * p1.x;
-  R[0][2] = p0.z * p1.x;
-  // row, col
-  R[1][0] = p0.x * p1.y;
-  R[1][1] = p0.y * p1.y;
-  R[1][2] = p0.z * p1.y;
-  // row, col
-  R[2][0] = p0.x * p1.z;
-  R[2][1] = p0.y * p1.z;
-  R[2][2] = p0.z * p1.z;
-
-  return R;
-}
-
-glm::vec3 computeRandomRay(glm::vec3 normal) noexcept {
-  // we have a default matrix
-  const auto R = computeLocalRotation(normal, kAxisZ);
-
-  // find random rays in a hemisphere aligned with Z:
-  glm::vec3 ray(utils::randomUnit(), utils::randomUnit(), std::abs(utils::randomUnit()));
-  ray = glm::normalize(ray);
-  // rotate back to local coordinates
-  // eg. align hemisphere to the given normal
-  return R * ray;
-};
-}  // namespace utils
-
 inline constexpr auto kSampleLimit = 1024;
-
-struct Ray {
-  Ray() noexcept = default;
-  explicit Ray(glm::vec3 t_origin, glm::vec3 t_direction) noexcept : origin(t_origin), direction(t_direction) {}
-
-  // origin: p
-  glm::vec3 origin;
-  // direction: v
-  glm::vec3 direction;
-};
-
-struct Material {
-  // emissive color: e
-  glm::vec3 colorEmissive{1.f};
-  // BRDF diffuse color: d
-  glm::vec3 colorDiffuse{1.f};
-};
-
-struct Light {
-  explicit Light(glm::vec3 t_origin) : origin(t_origin) {}
-
-  const glm::vec3 origin;
-
-  Material material;
-};
-
-class Sphere {
- public:
-  Sphere(glm::vec3 t_origin, float t_radius) : origin(t_origin), radius(t_radius) {
-    material.colorDiffuse = glm::abs(utils::randomUnitVec());
-    // material.colorEmissive = glm::vec3(std::abs(utils::randomUnit()));
-    material.colorEmissive = glm::vec3(1,0.5,1);
-    // material.colorEmissive = glm::vec3(1);
-  }
-
-  std::span<glm::vec3, std::dynamic_extent> findIntersections(const Ray& ray,
-                                                              std::array<glm::vec3, 2>& intersections) const noexcept {
-    // https://www.scratchapixel.com/lessons/3d-basic-rendering/minimal-ray-tracer-rendering-simple-shapes/ray-sphere-intersection.html
-    const auto a = glm::dot(ray.direction, ray.direction);
-
-    const auto b = 2.f * glm::dot(ray.direction, ray.origin - origin);
-
-    const auto c = glm::dot(glm::abs(ray.origin - origin), glm::abs(ray.origin - origin)) - radius * radius;
-
-    const auto delta = b * b - 4.f * a * c;
-
-    if (delta > 0.f) {
-      const auto discriminant = std::sqrt(delta);
-      // 2 real roots
-      auto t0 = (-b + discriminant) / (2.f * a);
-      auto t1 = (-b - discriminant) / (2.f * a);
-
-      if (t0 > t1) {
-        std::swap(t0, t1);
-      }
-
-      intersections.at(0) = ray.origin + ray.direction * t0;
-      intersections.at(1) = ray.origin + ray.direction * t1;
-      return std::span<glm::vec3>(intersections.begin(), intersections.end());
-    } else if (delta < 0.f) {
-      // 0 real roots (negative t)
-      return std::span<glm::vec3>();
-    } else {
-      // 1 real root
-      const auto t0 = -b / (2.f * a);
-
-      intersections.at(0) = ray.origin + ray.direction * t0;
-      return std::span<glm::vec3>(intersections.begin(), std::next(intersections.begin()));
-    }
-  }
-
-  bool hasIntersection(const Ray& ray) const noexcept(true) {
-    static std::array<glm::vec3, 2> output;
-    return findIntersections(ray, output).size() > 0;
-  };
-
- public:
-  // origin: p
-  glm::vec3 origin;
-  // radius: a
-  float radius{};
-  // emissive & diffuse colors: e & d
-  Material material;
-};
 
 // assume that objects are not transparent
 // auto ShadowRay(const glm::vec3& ray) noexcept {}
@@ -163,8 +38,8 @@ class Sphere {
  * objects), initialize data structures, etc.
  */
 
-std::vector<std::shared_ptr<Sphere>> spheres;
-std::vector<std::shared_ptr<Light>> lights;
+std::vector<std::shared_ptr<kh::Sphere>> spheres;
+std::vector<std::shared_ptr<kh::Light>> lights;
 
 void InitializePathTracer() {
   // for (auto&& [origin, radius] : {
@@ -187,7 +62,7 @@ void InitializePathTracer() {
   // }
 
   // make a
-  spheres.emplace_back(new Sphere(glm::vec3(0.f, 0.f, -100.5f), 100.f));
+  spheres.emplace_back(new kh::Sphere(glm::vec3(0.f, 0.f, -100.5f), 100.f));
 
   // make a ring
   for (int i{}; i < 12; i++) {
@@ -195,7 +70,7 @@ void InitializePathTracer() {
     pos.x = 2.f * std::cos(i * 30.f / 180.f * 3.1415f);
     pos.y = 2.f * std::sin(i * 30.f / 180.f * 3.1415f);
 
-    spheres.emplace_back(new Sphere(pos, (i - 6.f) / 6.f));
+    spheres.emplace_back(new kh::Sphere(pos, (i - 6.f) / 6.f));
   }
 
   // spheres.emplace_back(new Sphere(glm::vec3(3.f), 0.5f));
@@ -206,7 +81,7 @@ void InitializePathTracer() {
            std::make_tuple(glm::vec3(10.f)),
            std::make_tuple(glm::vec3(-10.f)),
        }) {
-    lights.emplace_back(new Light(origin));
+    lights.emplace_back(new kh::Light(origin));
   }
 
   // allocate the image buffer and clear it (set it to zero)
@@ -319,7 +194,7 @@ void UpdatePathTracer() {
       const glm::vec3 rayvec = camera.Ray(-0.5f + xi * dx, -0.5f + yi * dx);
 
       // calculate a ray(p0, v0)
-      Ray ray;
+      kh::Ray ray;
       ray.origin = camera.Position();
       ray.direction = rayvec;
 
@@ -338,7 +213,7 @@ void UpdatePathTracer() {
         }
 
         // attempt to find the nearest intersection
-        std::shared_ptr<Sphere> nearestObject;
+        std::shared_ptr<kh::Sphere> nearestObject;
         glm::vec3 nearestIntersection{};
         float nearestDistance(std::numeric_limits<float>::max());
 
@@ -388,7 +263,7 @@ void UpdatePathTracer() {
         // c = surfaceNormal;
 
         // random direction within a hemisphere aligned with this surfaceNormal:
-        const auto nextDirection = utils::computeRandomRay(surfaceNormal);
+        const auto nextDirection = kh::utils::computeRandomRay(surfaceNormal);
 
         // verify inside same hemisphere as the normal
         assert((glm::dot(surfaceNormal, nextDirection) > 0.f) && "Must be inside same hemisphere as normal!");
