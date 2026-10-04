@@ -42,7 +42,7 @@ glm::mat3 computeLocalRotation(glm::vec3 p0, glm::vec3 p1) noexcept {
 
 glm::vec3 computeRandomRay(glm::vec3 normal) noexcept {
   // we have a default matrix
-  const auto R = computeLocalRotation(normal, glm::vec3(0, 0, 1));
+  const auto R = computeLocalRotation(normal, glm::vec3(0, 1, 0));
 
   // find random rays in a hemisphere aligned with Z:
   glm::vec3 ray(utils::randomUnit(), utils::randomUnit(), std::abs(utils::randomUnit()));
@@ -51,4 +51,10 @@ glm::vec3 computeRandomRay(glm::vec3 normal) noexcept {
   // eg. align hemisphere to the given normal
   return R * ray;
 };
+
+inline bool near_zero(const glm::vec3& vec) noexcept {
+  // Return true if the vector is close to zero in all dimensions.
+  auto s = 1e-8;
+  return (std::fabs(vec[0]) < s) && (std::fabs(vec[1]) < s) && (std::fabs(vec[2]) < s);
+}
 }  // namespace kh::utils
