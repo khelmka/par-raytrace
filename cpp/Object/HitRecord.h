@@ -3,7 +3,7 @@
 #include <glm/vec3.hpp>
 #include <memory>
 
-namespace kh {
+namespace prt {
 struct HitRecord {
   glm::vec3 p;
   glm::vec3 normal;
@@ -11,4 +11,4 @@ struct HitRecord {
   float t;
   bool front_face;
 };
-}  // namespace kh
+}  // namespace prt

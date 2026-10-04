@@ -5,7 +5,7 @@
 #include "Material/Material.h"
 #include "Object/Utils.h"
 
-namespace kh {
+namespace prt {
 class DielectricMaterial final : public Material {
  public:
   DielectricMaterial(float t_refraction_index) : refraction_index(t_refraction_index) {}
@@ -43,4 +43,4 @@ class DielectricMaterial final : public Material {
     return r0 + (1 - r0) * std::pow((1 - cosine), 5);
   }
 };
-}  // namespace kh
+}  // namespace prt

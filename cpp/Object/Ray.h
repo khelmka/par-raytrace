@@ -2,7 +2,7 @@
 
 #include <glm/vec3.hpp>
 
-namespace kh {
+namespace prt {
 struct Ray {
   Ray() noexcept = default;
   explicit Ray(glm::vec3 t_origin, glm::vec3 t_direction) noexcept : origin(t_origin), direction(t_direction) {}

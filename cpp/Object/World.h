@@ -7,7 +7,7 @@
 
 #include "Object/Object.h"
 
-namespace kh {
+namespace prt {
 struct World final : public Object {
  public:
   virtual bool hit(const Ray& r, HitRecord& rec) const noexcept final override {

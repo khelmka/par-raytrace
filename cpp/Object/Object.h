@@ -3,7 +3,7 @@
 #include "Object/HitRecord.h"
 #include "Object/Ray.h"
 
-namespace kh {
+namespace prt {
 class Object {
  public:
   Object() noexcept = default;
@@ -12,4 +12,4 @@ class Object {
  public:
   virtual bool hit(const Ray& ray, HitRecord& rec) const noexcept = 0;
 };
-}  // namespace kh
+}  // namespace prt

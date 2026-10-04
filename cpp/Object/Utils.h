@@ -5,7 +5,7 @@
 #include <glm/vec3.hpp>
 #include <random>
 
-namespace kh::utils {
+namespace prt::utils {
 namespace detail {
 std::random_device rd;
 std::mt19937 gen(rd());
@@ -57,4 +57,4 @@ inline bool near_zero(const glm::vec3& vec) noexcept {
   auto s = 1e-8;
   return (std::fabs(vec[0]) < s) && (std::fabs(vec[1]) < s) && (std::fabs(vec[2]) < s);
 }
-}  // namespace kh::utils
+}  // namespace prt::utils

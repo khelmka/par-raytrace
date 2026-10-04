@@ -43,12 +43,12 @@ inline constexpr glm::vec3 kAxisZ(0.f, 0.f, 1.f);
  * objects), initialize data structures, etc.
  */
 
-std::vector<std::shared_ptr<kh::Light>> lights;
+std::vector<std::shared_ptr<prt::Light>> lights;
 
-std::shared_ptr<kh::World> world;
+std::shared_ptr<prt::World> world;
 
 void InitializePathTracer() {
-  world = std::make_shared<kh::World>();
+  world = std::make_shared<prt::World>();
 
   // for (auto&& [origin, radius] : {
   //         //  std::make_tuple(glm::vec3(0.f), 0.25f),
@@ -66,11 +66,11 @@ void InitializePathTracer() {
   // }
 
   // for (int i{}; i < 12; i++) {
-  //   spheres.emplace_back(new kh::Sphere(kh::utils::randomUnitVec() * 16.f, std::abs(kh::utils::randomUnit()) * 4.f));
+  //   spheres.emplace_back(new prt::Sphere(prt::utils::randomUnitVec() * 16.f, std::abs(prt::utils::randomUnit()) * 4.f));
   // }
 
   // make a
-  world->objects.emplace_back(new kh::Sphere(glm::vec3(0.f, 0.f, 100.5f), 100.f));
+  world->objects.emplace_back(new prt::Sphere(glm::vec3(0.f, 0.f, 100.5f), 100.f));
 
   // make a ring
   for (int i{}; i < 12; i++) {
@@ -79,7 +79,7 @@ void InitializePathTracer() {
     pos.y = 2.f * std::sin(i * 30.f / 180.f * 3.1415f);
     // pos.z = (i - 6.f) / 6.f - 1.f;
 
-    world->objects.emplace_back(new kh::Sphere(pos, 0.5f));
+    world->objects.emplace_back(new prt::Sphere(pos, 0.5f));
   }
 
   // spheres.emplace_back(new Sphere(glm::vec3(3.f), 0.5f));
@@ -90,7 +90,7 @@ void InitializePathTracer() {
            std::make_tuple(glm::vec3(10.f)),
            std::make_tuple(glm::vec3(-10.f)),
        }) {
-    lights.emplace_back(new kh::Light(origin));
+    lights.emplace_back(new prt::Light(origin));
   }
 
   // allocate the image buffer and clear it (set it to zero)
@@ -108,22 +108,22 @@ void InitializePathTracer() {
  */
 inline constexpr auto kSampleLimit = 10;
 
-glm::vec3 ray_color(const kh::Ray& r, int depth) noexcept {
+glm::vec3 ray_color(const prt::Ray& r, int depth) noexcept {
   // If we've exceeded the ray bounce limit, no more light is gathered.
   if (depth <= 0) {
     return glm::vec3(0, 0, 0);
   }
 
-  kh::HitRecord rec;
+  prt::HitRecord rec;
 
   if (world->hit(r, rec)) {
-    // glm::vec3 nextDir = kh::utils::computeRandomRay(rec.normal);
+    // glm::vec3 nextDir = prt::utils::computeRandomRay(rec.normal);
 
-    // kh::Ray next;
+    // prt::Ray next;
     // next.direction = nextDir;
     // next.origin = rec.p;
 
-    kh::Ray scattered;
+    prt::Ray scattered;
     glm::vec3 attenuation;
     if (rec.mat->scatter(r, rec, attenuation, scattered)) {
       return attenuation * (ray_color(scattered, depth - 1));
@@ -176,7 +176,7 @@ void UpdatePathTracer() {
     for (int xi{}; xi < s; xi++) {
       const glm::vec3 rayvec = camera.Ray(-0.5f + xi * dx, -0.5f + yi * dx);
 
-      kh::Ray ray;
+      prt::Ray ray;
 
       glm::vec3 pixel{};
 
@@ -196,11 +196,11 @@ void UpdatePathTracer() {
         // // while the throughput is high:
         // for (int depth{}; depth < 10; depth++) {
         //   // attempt to find the nearest intersection
-        //   std::shared_ptr<kh::Sphere> nearestObject;
+        //   std::shared_ptr<prt::Sphere> nearestObject;
         //   glm::vec3 nearestIntersection{};
         //   float nearestDistance(std::numeric_limits<float>::max());
 
-        //   kh::HitRecord rec;
+        //   prt::HitRecord rec;
         //   for (auto&& sphere : spheres) {
         //     if (sphere->hit(ray, rec)) {
         //     }
@@ -252,7 +252,7 @@ void UpdatePathTracer() {
         //   c = c + glm::dot(r, nearestObject->material.colorEmissive);
 
         //   // random direction within a hemisphere aligned with this surfaceNormal:
-        //   const auto nextDirection = kh::utils::computeRandomRay(surfaceNormal);
+        //   const auto nextDirection = prt::utils::computeRandomRay(surfaceNormal);
 
         //   // verify inside same hemisphere as the normal
         //   assert((glm::dot(surfaceNormal, nextDirection) > 0.f) && "Must be inside same hemisphere as normal!");

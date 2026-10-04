@@ -11,7 +11,7 @@
 #include "Object/Ray.h"
 #include "Object/Utils.h"
 
-namespace kh {
+namespace prt {
 class Sphere final : public Object {
  public:
   Sphere(glm::vec3 t_origin, float t_radius) : center(t_origin), radius(t_radius) {
@@ -104,4 +104,4 @@ class Sphere final : public Object {
   // emissive & diffuse colors: e & d
   std::shared_ptr<struct Material> material;
 };
-}  // namespace kh
+}  // namespace prt
