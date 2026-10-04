@@ -40,6 +40,7 @@ add_executable(raytrace
 # tira/ is the same two #defines, compiled once.
 target_include_directories(raytrace PRIVATE
           ${CMAKE_SOURCE_DIR}
+          ${CMAKE_SOURCE_DIR}/cpp/
 )
 
 target_link_libraries(raytrace PRIVATE
