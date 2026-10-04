@@ -9,6 +9,7 @@
           "configurationProvider": "ms-vscode.cmake-tools",
           "includePath": [
             "${workspaceFolder}/*",
+            "${workspaceFolder}/cpp/*",
             "${workspaceFolder}/build/vcpkg_installed/*/include"
           ]
         }
