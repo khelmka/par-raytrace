@@ -3,6 +3,7 @@
 
 // Project includes
 #include "control_window.h"
+#include "lighting_window.h"
 #include "imgui_manager.h"
 #include "viewport_window.h"
 
@@ -24,6 +25,7 @@ int main(int argc, char **argv) {
 
   // Add the ControlWindow, which positions the camera
   manager.AddWindow(std::make_unique<ControlWindow>());
+  manager.AddWindow(std::make_unique<LightingWindow>());
 
   // Initialize the path tracer
   InitializePathTracer();

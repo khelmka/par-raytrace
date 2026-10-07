@@ -6,7 +6,7 @@
 
 #include "Object/Utils.h"
 
-namespace kh {
+namespace prt {
 class MetalMaterial final : public Material {
  public:
   explicit MetalMaterial(const glm::vec3& t_albedo, float t_fuzz) : albedo(t_albedo), fuzz(std::min(t_fuzz, 1.f)) {}
@@ -24,4 +24,4 @@ class MetalMaterial final : public Material {
   glm::vec3 albedo;
   float fuzz;
 };
-}  // namespace kh
+}  // namespace prt

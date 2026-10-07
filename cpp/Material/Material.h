@@ -3,7 +3,7 @@
 #include "Object/HitRecord.h"
 #include "Object/Ray.h"
 
-namespace kh {
+namespace prt {
 class Material {
  public:
   virtual ~Material() noexcept = default;
@@ -12,4 +12,4 @@ class Material {
     return false;
   }
 };
-}  // namespace kh
+}  // namespace prt
