@@ -49,7 +49,7 @@ std::weak_ptr<prt::Scene> activeScene;
 
 void InitializePathTracer() {
   {
-    // 1. assignment scene: 10 grey, emissive spheres
+    // 1. default scene: 10 grey, emissive spheres
     auto scene = std::make_shared<prt::Scene>();
 
     // 1.a Large Base Sphere
@@ -62,21 +62,27 @@ void InitializePathTracer() {
       next->radius = 0.5f;
       next->emissive = glm::vec3(1.f, 0.f, 0.f);
 
-      scene->spheres.emplace_back(next);
+      scene->spheres.push_back(next);
     }
 
     // // 3. Ring of smaller spheres
     const auto kCount = 12;
     for (int i{}; i < kCount; i++) {
-      glm::vec3 pos{};
+      auto next = std::make_shared<prt::Sphere>();
+      
+      const float radius = 3.f;
 
-      const float radius = 2.f;
+      next->center.x = radius * std::cos((i * 30.f + 60.f) / 180.f * 3.1415f);
+      next->center.y = radius * std::sin((i * 30.f + 60.f) / 180.f * 3.1415f);
+      next->center.z = 0.f;
 
-      pos.x = radius * std::cos((i * 30.f + 60.f) / 180.f * 3.1415f);
-      pos.y = radius * std::sin((i * 30.f + 60.f) / 180.f * 3.1415f);
-      pos.z = (i - 6.f) / 6.f - 1.f;
+      next->radius = 0.5f;
 
-      scene->spheres.emplace_back(new prt::Sphere(pos, 0.5f));
+      next->albedo.r = 0.35f;
+      next->albedo.g = 0.35f;
+      next->albedo.b = 0.35f;
+
+      scene->spheres.push_back(next);
     }
 
     // 4. Lights
@@ -122,7 +128,7 @@ void InitializePathTracer() {
     for (int i{}; i < kCount; i++) {
       glm::vec3 pos{};
 
-      const float radius = 2.f;
+      const float radius = 3.f;
       // const float radius = (48.f - std::abs((i - 48))) / 48.f * 6.f;
 
       pos.x = radius * std::cos((i * 30.f + 60.f) / 180.f * 3.1415f);
@@ -386,7 +392,23 @@ glm::vec3 LaunchRay(const std::shared_ptr<prt::Scene>& scene, const prt::Ray& ra
 
   // // 3. transmited light (requires recursion, not considered yet)
   if (prt::flagSimulateRefractions) {
-    // glm::vec3 transmissionColor{};
+    // prt::Ray refracted;
+    // const auto& R = ray.direction;
+    // const auto& N = hitResult.surfaceNormal;
+
+    // // Reflection equation: r = d - 2 * (d . n) * n
+    // // refracted.direction = glm::normalize(R - 2.f * (glm::dot(R, N)) * N);
+    // refracted.direction = R;
+
+    // refracted.origin = hitResult.point;
+
+    // // eg. I_r
+    // const glm::vec3 refractionColor = LaunchRay(scene, refracted, depth - 1);
+
+    // // k_r * I_r
+    // const glm::vec3 output = prt::refractionMultiplier * refractionColor;
+
+    // resultantLight = resultantLight + output;
   }
 
   return resultantLight;
