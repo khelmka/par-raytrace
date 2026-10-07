@@ -5,7 +5,7 @@
 #include "Material/Material.h"
 #include "Object/Utils.h"
 
-namespace kh {
+namespace prt {
 class LambertianMaterial final : public Material {
  public:
   explicit LambertianMaterial(const glm::vec3& t_albedo) : albedo(t_albedo) {}
@@ -30,4 +30,4 @@ class LambertianMaterial final : public Material {
  private:
   glm::vec3 albedo;
 };
-}  // namespace kh
+}  // namespace prt

@@ -24,7 +24,7 @@ protected:
 
 public:
   ImguiManager(const std::string &title = "volblade", int width = 1000,
-               int height = 1000);
+               int height = 750);
   ~ImguiManager();
 
   ImguiManager(const ImguiManager &) = delete;
