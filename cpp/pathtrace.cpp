@@ -279,55 +279,25 @@ glm::vec3 LaunchRay(const prt::Ray& ray, int depth) noexcept {
 
 glm::vec3 toneMapACES(glm::vec3 v) {
   // Krzysztof Narkowicz ACES fit constants
+  // https://knarkowicz.wordpress.com/2016/01/06/aces-filmic-tone-mapping-curve/
   const float a = 2.51f;
   const float b = 0.03f;
   const float c = 2.43f;
   const float d = 0.59f;
   const float e = 0.14f;
 
-  // Use 'v' consistently across both numerator and denominator!
   return glm::clamp((v * (a * v + b)) / (v * (c * v + d) + e), 0.0f, 1.0f);
-}
-
-glm::vec3 toneMapReinhard(glm::vec3 v) {
-  return v / (1.0f + v);
-}
-
-glm::vec3 toneMapAgX(glm::vec3 v) {
-  // 1. AgX Input Transform Matrix
-  glm::mat3 inputMat = glm::mat3(0.84247902f, 0.04232824f, 0.04237565f, 0.07843360f, 0.87846864f, 0.07843360f,
-                                 0.07922374f, 0.07916612f, 0.87914299f);
-
-  // 2. Clamp and log-space transform
-  v = glm::clamp(v, 0.0000001f, 100000.0f) * inputMat;
-
-  // Log2 transform normalized to [-10, +6.5] EV range
-  glm::vec3 minEV = glm::vec3(-10.0f);
-  glm::vec3 maxEV = glm::vec3(6.5f);
-  v = glm::clamp((glm::log2(v) - minEV) / (maxEV - minEV), 0.0f, 1.0f);
-
-  // 3. AgX S-Curve Approximation
-  glm::vec3 v2 = v * v;
-  glm::vec3 v3 = v2 * v;
-  glm::vec3 v4 = v2 * v2;
-  glm::vec3 term = -0.6f * v4 + 1.2f * v3 - 0.4f * v2 + 0.8f * v;
-
-  // 4. AgX Output Transform Matrix
-  glm::mat3 outputMat = glm::mat3(1.19687900f, -0.05289685f, -0.05297163f, -0.09802088f, 1.15190312f, -0.09804345f,
-                                  -0.09885811f, -0.09880151f, 1.15101458f);
-
-  return glm::clamp(term * outputMat, 0.0f, 1.0f);
 }
 
 // Complete conversion to 8-bit unsigned vector
 glm::u8vec3 linearToSRGB8(glm::vec3 hdrColor) {
-  // 1. Tone map high dynamic range values down to [0.0, 1.0]
+  // 1. map high dynamic range values to [0, 1]
   glm::vec3 ldrColor = toneMapACES(hdrColor);
 
-  // 2. Apply Gamma Correction (~2.2 sRGB gamma)
+  // 2. Apply gamma correction (2.2 sRGB gamma)
   ldrColor = glm::pow(ldrColor, glm::vec3(1.0f / 2.2f));
 
-  // 3. Scale and clamp safely to u8vec3
+  // 3. convert to u8vec3
   return glm::u8vec3(glm::clamp(ldrColor, 0.0f, 1.0f) * 255.0f + 0.5f);
 }
 
