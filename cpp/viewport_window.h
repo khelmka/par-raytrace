@@ -18,9 +18,15 @@
 // Project includes
 #include "imgui_window.h"
 
+#include "Object/Scene.h"
+
 // The image buffer (interleaved 8-bit RGB) and its size, defined in display.cpp
 extern std::vector<unsigned char> image_buffer;
 extern size_t s_exp;
+
+// maps a scene name to a scene object
+extern std::unordered_map<std::string, std::shared_ptr<prt::Scene>> scenes;
+extern std::weak_ptr<prt::Scene> activeScene;
 
 /**
  * Displays the contents of image_buffer as an image. The buffer is uploaded to
@@ -90,6 +96,29 @@ public:
     }
 
     UploadTexture();
+
+    // switch between available scenes 
+    do {
+      if (!ImGui::BeginTabBar("ViewportWindow::Render::TabBar")) {
+        break;
+      }
+
+      for (auto& [name, scene] : ::scenes) {
+        const auto flags = (scene == activeScene.lock()) ? ImGuiTabItemFlags_SetSelected : 0;
+
+        if (ImGui::BeginTabItem(name.c_str(), nullptr, flags)) {
+          ImGui::EndTabItem();
+        }
+
+        if (ImGui::IsItemHovered()) {
+          if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
+            ::activeScene = scene;
+          }
+        }
+      }
+
+      ImGui::EndTabBar();
+    } while (false);
 
     // scale the image to fit the window while preserving its aspect ratio
     ImVec2 avail = ImGui::GetContentRegionAvail();

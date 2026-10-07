@@ -21,9 +21,11 @@
 #include "Object/Light.h"
 #include "Object/Object.h"
 #include "Object/Ray.h"
+#include "Object/Scene.h"
 #include "Object/Sphere.h"
 #include "Object/Utils.h"
-#include "Object/Scene.h"
+
+using namespace std::literals::string_literals;
 
 extern std::vector<unsigned char> image_buffer;
 extern size_t s_exp;
@@ -40,57 +42,169 @@ inline constexpr glm::vec3 kAxisZ(0.f, 0.f, 1.f);
  * objects), initialize data structures, etc.
  */
 
-std::shared_ptr<prt::Scene> scene;
+// maps a scene name to a scene object
+std::unordered_map<std::string, std::shared_ptr<prt::Scene>> scenes;
+
+std::weak_ptr<prt::Scene> activeScene;
 
 void InitializePathTracer() {
-  scene = std::make_shared<prt::Scene>();
-
-  // 1. Large Base Spheres
-  scene->spheres.emplace_back(new prt::Sphere(glm::vec3(0.f, 0.f, 106.5f), 100.f));
-  scene->spheres.emplace_back(new prt::Sphere(glm::vec3(0.f, 0.f, -106.5f), 100.f));
-
-  // 2. Center small sphere
   {
-    auto next = std::make_shared<prt::Sphere>();
-    next->center = glm::vec3{};
-    next->radius = 0.5f;
-    next->emissive = glm::vec3(1.f, 0.f, 0.f);
+    // 1. assignment scene: 10 grey, emissive spheres
+    auto scene = std::make_shared<prt::Scene>();
 
-    scene->spheres.emplace_back(next);
+    // 1.a Large Base Sphere
+    scene->spheres.emplace_back(new prt::Sphere(glm::vec3(0.f, 0.f, 100.5f), 100.f));
+
+    // 2. Center small sphere
+    {
+      auto next = std::make_shared<prt::Sphere>();
+      next->center = glm::vec3{};
+      next->radius = 0.5f;
+      next->emissive = glm::vec3(1.f, 0.f, 0.f);
+
+      scene->spheres.emplace_back(next);
+    }
+
+    // // 3. Ring of smaller spheres
+    const auto kCount = 12;
+    for (int i{}; i < kCount; i++) {
+      glm::vec3 pos{};
+
+      const float radius = 2.f;
+
+      pos.x = radius * std::cos((i * 30.f + 60.f) / 180.f * 3.1415f);
+      pos.y = radius * std::sin((i * 30.f + 60.f) / 180.f * 3.1415f);
+      pos.z = (i - 6.f) / 6.f - 1.f;
+
+      scene->spheres.emplace_back(new prt::Sphere(pos, 0.5f));
+    }
+
+    // 4. Lights
+    for (auto&& [angle, color] : {
+             std::make_tuple(0.f, glm::vec3(1.0f, 1.0f, 1.0f)),
+             std::make_tuple(120.f, glm::vec3(1.0f, 1.0f, 1.0f)),
+             std::make_tuple(300.f, glm::vec3(1.0f, 1.0f, 1.0f)),
+         }) {
+      auto next = std::make_shared<prt::Light>();
+      next->center.x = 10.f * std::cos(angle / 180.f * std::numbers::pi_v<float>);
+      next->center.y = 10.f * std::sin(angle / 180.f * std::numbers::pi_v<float>);
+      next->center.z = -2.5f;
+
+      next->color = glm::normalize(color);
+
+      scene->lights.emplace_back(next);
+    }
+
+    scenes.insert_or_assign("Default Scene"s, scene);
+    activeScene = scene;
   }
 
-  // // 3. Ring of smaller spheres
-  const auto kCount = 96;
-  for (int i{}; i < kCount; i++) {
-    glm::vec3 pos{};
+  {
+    // 2. Spiral scene
+    auto scene = std::make_shared<prt::Scene>();
 
-    const float radius = 2.f;
-    // const float radius = (48.f - std::abs((i - 48))) / 48.f * 6.f;
+    // 1. Large Base Spheres
+    scene->spheres.emplace_back(new prt::Sphere(glm::vec3(0.f, 0.f, 106.5f), 100.f));
+    scene->spheres.emplace_back(new prt::Sphere(glm::vec3(0.f, 0.f, -106.5f), 100.f));
 
-    pos.x = radius * std::cos((i * 30.f + 60.f) / 180.f * 3.1415f);
-    pos.y = radius * std::sin((i * 30.f + 60.f) / 180.f * 3.1415f);
-    pos.z = (i - 48.f) / 6.f - 1.f;
+    // 2. Center small sphere
+    {
+      auto next = std::make_shared<prt::Sphere>();
+      next->center = glm::vec3{};
+      next->radius = 0.5f;
+      next->emissive = glm::vec3(1.f, 0.f, 0.f);
 
-    scene->spheres.emplace_back(new prt::Sphere(pos, 0.5f));
+      scene->spheres.emplace_back(next);
+    }
+
+    // // 3. Ring of smaller spheres
+    const auto kCount = 96;
+    for (int i{}; i < kCount; i++) {
+      glm::vec3 pos{};
+
+      const float radius = 2.f;
+      // const float radius = (48.f - std::abs((i - 48))) / 48.f * 6.f;
+
+      pos.x = radius * std::cos((i * 30.f + 60.f) / 180.f * 3.1415f);
+      pos.y = radius * std::sin((i * 30.f + 60.f) / 180.f * 3.1415f);
+      pos.z = (i - 48.f) / 6.f - 1.f;
+
+      scene->spheres.emplace_back(new prt::Sphere(pos, 0.5f));
+    }
+
+    // 4. Lights
+    for (auto&& [angle, color] : {
+             std::make_tuple(0.f, glm::vec3(1.0f, 0.0f, 0.0f)),
+             std::make_tuple(60.f, glm::vec3(1.0f, 1.0f, 0.0f)),
+             std::make_tuple(120.f, glm::vec3(0.0f, 1.0f, 0.0f)),
+             std::make_tuple(180.f, glm::vec3(0.0f, 1.0f, 1.0f)),
+             std::make_tuple(240.f, glm::vec3(0.0f, 0.0f, 1.0f)),
+             std::make_tuple(300.f, glm::vec3(1.0f, 0.0f, 1.0f)),
+         }) {
+      auto next = std::make_shared<prt::Light>();
+      next->center.x = 10.f * std::cos(angle / 180.f * std::numbers::pi_v<float>);
+      next->center.y = 10.f * std::sin(angle / 180.f * std::numbers::pi_v<float>);
+      next->center.z = -2.5f;
+
+      next->color = glm::normalize(color);
+
+      scene->lights.emplace_back(next);
+    }
+
+    scenes.insert_or_assign("Spiral Scene"s, scene);
   }
 
-  // 4. Lights
-  for (auto&& [angle, color] : {
-           std::make_tuple(0.f, glm::vec3(1.0f, 0.0f, 0.0f)),
-           std::make_tuple(60.f, glm::vec3(1.0f, 1.0f, 0.0f)),
-           std::make_tuple(120.f, glm::vec3(0.0f, 1.0f, 0.0f)),
-           std::make_tuple(180.f, glm::vec3(0.0f, 1.0f, 1.0f)),
-           std::make_tuple(240.f, glm::vec3(0.0f, 0.0f, 1.0f)),
-           std::make_tuple(300.f, glm::vec3(1.0f, 0.0f, 1.0f)),
-       }) {
-    auto next = std::make_shared<prt::Light>();
-    next->center.x = 10.f * std::cos(angle / 180.f * std::numbers::pi_v<float>);
-    next->center.y = 10.f * std::sin(angle / 180.f * std::numbers::pi_v<float>);
-    next->center.z = -2.5f;
+  {
+    // 1. chaos scene
+    auto scene = std::make_shared<prt::Scene>();
 
-    next->color = glm::normalize(color);
+    // Center small sphere
+    {
+      auto next = std::make_shared<prt::Sphere>();
+      next->center = glm::vec3{};
+      next->radius = 0.5f;
 
-    scene->lights.emplace_back(next);
+      scene->spheres.emplace_back(next);
+    }
+
+    // Ring of smaller spheres
+    const auto kCount = 32;
+    for (int i{}; i < kCount; i++) {
+      auto next = std::make_shared<prt::Sphere>();
+
+      const float radius = 8.f;
+      next->center.x = radius * prt::utils::randomUnit();
+      next->center.y = radius * prt::utils::randomUnit();
+      next->center.z = radius * prt::utils::randomUnit();
+      next->radius = std::abs(prt::utils::randomUnit()) * 1.f + 0.25f;
+      
+      next->emissive.r = std::abs(prt::utils::randomUnit());
+      next->emissive.g = std::abs(prt::utils::randomUnit());
+      next->emissive.b = std::abs(prt::utils::randomUnit());
+
+      next->albedo.r = std::abs(prt::utils::randomUnit());
+      next->albedo.g = std::abs(prt::utils::randomUnit());
+      next->albedo.b = std::abs(prt::utils::randomUnit());
+
+      scene->spheres.emplace_back(next);
+    }
+
+    // 4. Lights
+    for (auto&& [angle, color] : {
+             std::make_tuple(0.f, glm::vec3(1.0f, 0.0f, 0.0f)),
+             std::make_tuple(120.f, glm::vec3(0.0f, 1.0f, 0.0f)),
+             std::make_tuple(300.f, glm::vec3(0.0f, 0.0f, 1.0f)),
+         }) {
+      auto next = std::make_shared<prt::Light>();
+      next->center.x = 10.f * std::cos(angle / 180.f * std::numbers::pi_v<float>);
+      next->center.y = 10.f * std::sin(angle / 180.f * std::numbers::pi_v<float>);
+
+      next->color = glm::normalize(color);
+
+      scene->lights.emplace_back(next);
+    }
+
+    scenes.insert_or_assign("Chaos Scene"s, scene);
   }
 
   // allocate the image buffer and clear it (set it to zero)
@@ -148,7 +262,8 @@ glm::vec3 environmentColor = glm::vec3(0.1f, 0.1f, 0.1f);
 }  // namespace prt
 
 // Sample lights
-glm::vec3 LightRay(const prt::Ray& r, std::shared_ptr<prt::Light>& light, int depth) noexcept {
+glm::vec3 LightRay(const std::shared_ptr<prt::Scene>& scene, const prt::Ray& r, std::shared_ptr<prt::Light>& light,
+                   int depth) noexcept {
   if (depth < 0) {
     return glm::vec3(0.f);
   }
@@ -184,7 +299,7 @@ glm::vec3 LightRay(const prt::Ray& r, std::shared_ptr<prt::Light>& light, int de
 
 // recursive ray tracing
 // N objects, L lights, P rays
-glm::vec3 LaunchRay(const prt::Ray& ray, int depth) noexcept {
+glm::vec3 LaunchRay(const std::shared_ptr<prt::Scene>& scene, const prt::Ray& ray, int depth) noexcept {
   glm::vec3 resultantLight{};
   if (depth < 0) {
     return resultantLight;
@@ -230,7 +345,7 @@ glm::vec3 LaunchRay(const prt::Ray& ray, int depth) noexcept {
       const auto H = glm::normalize(L - R);
 
       // eg. I_i
-      const glm::vec3 lightColor = LightRay(lightRay, light, depth - 1);
+      const glm::vec3 lightColor = LightRay(scene, lightRay, light, depth - 1);
 
       // eg. I_i (k_d * (L . N) + k_s * (V . R) ^ n)
       glm::vec3 output{};
@@ -261,7 +376,7 @@ glm::vec3 LaunchRay(const prt::Ray& ray, int depth) noexcept {
     reflected.origin = hitResult.point;
 
     // eg. I_r
-    const glm::vec3 reflectionColor = LaunchRay(reflected, depth - 1);
+    const glm::vec3 reflectionColor = LaunchRay(scene, reflected, depth - 1);
 
     // k_r * I_r
     const glm::vec3 output = prt::reflectionMultiplier * reflectionColor;
@@ -308,6 +423,11 @@ glm::u8vec3 linearToSRGB8(glm::vec3 hdrColor) {
  * visual feedback ever frame.
  */
 void UpdatePathTracer() {
+  auto scene = activeScene.lock();
+  if (!scene) {
+    return;
+  }
+
   const int s = std::pow(2, s_exp);
   const auto dx = 1.0f / s;
 
@@ -324,7 +444,7 @@ void UpdatePathTracer() {
         ray.origin = camera.Position();
         ray.direction = rayvec;
 
-        color = color + LaunchRay(ray, prt::depthLimit - 1);
+        color = color + LaunchRay(scene, ray, prt::depthLimit - 1);
       }
 
       color /= (float)prt::sampleCount;
