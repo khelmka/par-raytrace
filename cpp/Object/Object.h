@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Object/HitRecord.h"
+#include "Object/HitResult.h"
 #include "Object/Ray.h"
 
 namespace prt {
@@ -10,6 +10,6 @@ class Object {
   virtual ~Object() noexcept = default;
 
  public:
-  virtual bool hit(const Ray& ray, HitRecord& rec) const noexcept = 0;
+  virtual HitResult hit(const Ray& ray) const noexcept = 0;
 };
 }  // namespace prt
