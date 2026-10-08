@@ -7,21 +7,21 @@
 
 namespace prt::utils {
 namespace detail {
-std::random_device rd;
-std::mt19937 gen(rd());
-std::uniform_real_distribution<float> dis(-1.f, 1.f);
+inline std::random_device rd;
+inline std::mt19937 gen(rd());
+inline std::uniform_real_distribution<float> dis(-1.f, 1.f);
 }  // namespace detail
 
-float randomUnit() noexcept {
+inline float randomUnit() noexcept {
   return detail::dis(detail::gen);
 }
 
-const auto randomUnitVec = []() {
+inline const auto randomUnitVec = []() {
   glm::vec3 next(utils::randomUnit(), utils::randomUnit(), utils::randomUnit());
   return glm::normalize(next);
 };
 
-glm::mat3 computeLocalRotation(glm::vec3 p0, glm::vec3 p1) noexcept {
+inline glm::mat3 computeLocalRotation(glm::vec3 p0, glm::vec3 p1) noexcept {
   // find rotation matrix that gets a z axis normal vector to the given normal vector
   glm::mat3x3 R;
   // row, col
@@ -40,7 +40,7 @@ glm::mat3 computeLocalRotation(glm::vec3 p0, glm::vec3 p1) noexcept {
   return R;
 }
 
-glm::vec3 computeRandomRay(glm::vec3 normal) noexcept {
+inline glm::vec3 computeRandomRay(glm::vec3 normal) noexcept {
   // we have a default matrix
   const auto R = computeLocalRotation(normal, glm::vec3(0, 1, 0));
 

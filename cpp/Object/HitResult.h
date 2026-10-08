@@ -13,7 +13,6 @@ struct HitResult {
   glm::vec3 surfaceNormal{};
   
   std::shared_ptr<const class Sphere> sphere{};
-  std::shared_ptr<struct Material> mat;
   
   float t{};
   bool front_face{};
