@@ -51,6 +51,10 @@ extern bool flagSimulateRefractions;
 // [debug] output normals as colors
 extern bool flagShowNormals;
 
+extern bool flagShowDepth;
+
+extern bool flagShowDotProduct;
+
 // eg. k_a
 extern float ambientLightMultiplier;
 // eg. k_e
@@ -82,36 +86,38 @@ class LightingWindow : public ImguiWindow {
   void Render() override {
     ImGui::Begin("Lighting");
 
-    ImGui::InputInt("prt::depthLimit", &prt::depthLimit, 1, 0, 100);
-    ImGui::InputInt("prt::sampleCount", &prt::sampleCount, 1, 0, 100);
+    ImGui::InputInt("Depth Limit", &prt::depthLimit, 1, 0, 100);
+    ImGui::InputInt("Sample Count (path tracing)", &prt::sampleCount, 1, 0, 100);
 
     ImGui::SeparatorText("Ambient Light");
-    ImGui::Checkbox("prt::flagSimulateAmbientLight", &prt::flagSimulateAmbientLight);
-    ImGui::ColorEdit3("prt::environmentColor", glm::value_ptr(prt::environmentColor));
-    ImGui::SliderFloat("prt::ambientLightMultiplier", &prt::ambientLightMultiplier, 0.f, 1.f);
+    ImGui::Checkbox("Simulate Ambient Light?", &prt::flagSimulateAmbientLight);
+    ImGui::ColorEdit3("Ambient Light Color", glm::value_ptr(prt::environmentColor));
+    ImGui::SliderFloat("Ambient Light Multiplier", &prt::ambientLightMultiplier, 0.f, 1.f);
     
     ImGui::SeparatorText("Incident Light");
-    ImGui::Checkbox("prt::flagSimulateIncidentLights", &prt::flagSimulateIncidentLights);
-    ImGui::Checkbox("prt::flagSimulateIncidentLightDiffuseReflection", &prt::flagSimulateIncidentLightDiffuseReflection);
-    ImGui::SliderFloat("prt::diffuseReflectionMultiplier", &prt::diffuseReflectionMultiplier, 0.f, 1.f);
-    ImGui::Checkbox("prt::flagSimulateIncidentLightSpecularReflection", &prt::flagSimulateIncidentLightSpecularReflection);
-    ImGui::SliderFloat("prt::specularReflectionMultiplier", &prt::specularReflectionMultiplier, 0.f, 1.f);
-    ImGui::InputFloat("prt::power", &prt::power);
+    ImGui::Checkbox("Simulate Incident Lights?", &prt::flagSimulateIncidentLights);
+    ImGui::Checkbox("Simulate Incident Light Diffuse Reflection?", &prt::flagSimulateIncidentLightDiffuseReflection);
+    ImGui::SliderFloat("Incident Light Diffuse Reflection Multiplier", &prt::diffuseReflectionMultiplier, 0.f, 1.f);
+    ImGui::Checkbox("Simulate Incident Light Specular Reflection?", &prt::flagSimulateIncidentLightSpecularReflection);
+    ImGui::SliderFloat("Incident Light Specular Reflection Multiplier", &prt::specularReflectionMultiplier, 0.f, 1.f);
+    ImGui::InputFloat("Incident Light Specular Reflection Power", &prt::power);
     
     ImGui::SeparatorText("Emissive Light");
-    ImGui::Checkbox("prt::flagSimulateEmissiveLight", &prt::flagSimulateEmissiveLight);
-    ImGui::SliderFloat("prt::emissiveLightMultiplier", &prt::emissiveLightMultiplier, 0.f, 1.f);
+    ImGui::Checkbox("Simulate Emissive Light?", &prt::flagSimulateEmissiveLight);
+    ImGui::SliderFloat("Emissive Light Multiplier", &prt::emissiveLightMultiplier, 0.f, 1.f);
     
     ImGui::SeparatorText("Reflection");
-    ImGui::Checkbox("prt::flagSimulateReflections", &prt::flagSimulateReflections);
-    ImGui::SliderFloat("prt::reflectionMultiplier", &prt::reflectionMultiplier, 0.f, 1.f);
+    ImGui::Checkbox("Simulate Reflections?", &prt::flagSimulateReflections);
+    ImGui::SliderFloat("Reflection Light Multiplier", &prt::reflectionMultiplier, 0.f, 1.f);
     
     ImGui::SeparatorText("Refractions");
-    ImGui::Checkbox("prt::flagSimulateRefractions", &prt::flagSimulateRefractions);
-    ImGui::SliderFloat("prt::refractionMultiplier", &prt::refractionMultiplier, 0.f, 1.f);
+    ImGui::Checkbox("Simulate Refractions?", &prt::flagSimulateRefractions);
+    ImGui::SliderFloat("Refraction Light Multiplier", &prt::refractionMultiplier, 0.f, 1.f);
     
     ImGui::SeparatorText("Debugging");
-    ImGui::Checkbox("prt::flagShowNormals", &prt::flagShowNormals);
+    ImGui::Checkbox("Debug Show Normals?", &prt::flagShowNormals);
+    ImGui::Checkbox("Debug Show Depth?", &prt::flagShowDepth);
+    ImGui::Checkbox("Debug Show Incoming Ray dot Surface Normal?", &prt::flagShowDotProduct);
 
     ImGui::End();
   }

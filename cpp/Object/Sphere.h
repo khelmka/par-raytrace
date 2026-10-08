@@ -1,8 +1,5 @@
 #pragma once
 
-#include <Material/LambertianMaterial.h>
-#include <Material/Material.h>
-
 #include <array>
 #include <cmath>
 #include <glm/vec3.hpp>
@@ -14,9 +11,7 @@
 namespace prt {
 class Sphere final : public Object, public std::enable_shared_from_this<Sphere> {
  public:
-  Sphere(glm::vec3 t_origin, float t_radius) : center(t_origin), radius(t_radius) {
-    material = std::make_shared<LambertianMaterial>(glm::vec3(0.75f));
-  }
+  Sphere(glm::vec3 t_origin, float t_radius) : center(t_origin), radius(t_radius) {}
 
   Sphere() noexcept = default;
 
@@ -63,8 +58,6 @@ class Sphere final : public Object, public std::enable_shared_from_this<Sphere> 
 
     res.sphere = shared_from_this();
 
-    res.mat = material;
-
     return res;
   }
 
@@ -110,8 +103,6 @@ class Sphere final : public Object, public std::enable_shared_from_this<Sphere> 
   glm::vec3 center;
   // radius: a
   float radius{};
-  // emissive & diffuse colors: e & d
-  std::shared_ptr<struct Material> material;
 
   glm::vec3 emissive{};
   glm::vec3 albedo = glm::vec3(1.f);
