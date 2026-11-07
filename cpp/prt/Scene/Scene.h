@@ -5,6 +5,7 @@
 #include <memory>
 #include <vector>
 
+#include "prt/Scene/Light.h"
 #include "prt/Scene/Object.h"
 #include "prt/Scene/Sphere.h"
 
@@ -29,7 +30,7 @@ struct Scene final : public Object {
   }
 
  public:
-  std::vector<std::shared_ptr<class Sphere>> spheres;
-  std::vector<std::shared_ptr<class Light>> lights;
+  std::vector<std::shared_ptr<Sphere>> spheres;
+  std::vector<std::shared_ptr<Light>> lights;
 };
 }  // namespace prt
