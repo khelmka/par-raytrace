@@ -8,8 +8,8 @@
           "intelliSenseMode": "windows-gcc-x64",
           "configurationProvider": "ms-vscode.cmake-tools",
           "includePath": [
-            "${workspaceFolder}/*",
-            "${workspaceFolder}/cpp/*",
+            "${workspaceFolder}/",
+            "${workspaceFolder}/cpp/",
             "${workspaceFolder}/build/vcpkg_installed/*/include"
           ]
         }

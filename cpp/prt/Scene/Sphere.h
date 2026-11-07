@@ -5,8 +5,8 @@
 #include <glm/vec3.hpp>
 #include <span>
 
-#include "Object/Ray.h"
-#include "Object/Utils.h"
+#include "prt/Ray.h"
+#include "prt/Utils.h"
 
 namespace prt {
 class Sphere final : public Object, public std::enable_shared_from_this<Sphere> {

@@ -12,13 +12,14 @@
 #include <tira/graphics/camera.h>
 
 // Objects
-#include "Object/HitResult.h"
-#include "Object/Light.h"
-#include "Object/Object.h"
-#include "Object/Ray.h"
-#include "Object/Scene.h"
-#include "Object/Sphere.h"
-#include "Object/Utils.h"
+#include "prt/Ray.h"
+#include "prt/Scene/HitResult.h"
+#include "prt/Scene/Light.h"
+#include "prt/Scene/Object.h"
+#include "prt/Scene/Scene.h"
+#include "prt/Scene/Sphere.h"
+#include "prt/ToneMapper.h"
+#include "prt/Utils.h"
 
 using namespace std::literals::string_literals;
 
@@ -276,6 +277,8 @@ void InitializePathTracer() {
     scenes.insert_or_assign("Test Scene"s, scene);
   }
 
+  // allocate worker threads
+
   // allocate the image buffer and clear it (set it to zero)
   if (s_exp > 0) {
     image_buffer.resize(pow(2, s_exp) * pow(2, s_exp) * 3);
@@ -489,29 +492,6 @@ glm::vec3 LaunchRay(const std::shared_ptr<prt::Scene>& scene, const prt::Ray& ra
   return resultantLight;
 }
 
-// Krzysztof Narkowicz ACES fit tone mapping
-// https://knarkowicz.wordpress.com/2016/01/06/aces-filmic-tone-mapping-curve/
-glm::vec3 toneMapACES(glm::vec3 v) {
-  const float a = 2.51f;
-  const float b = 0.03f;
-  const float c = 2.43f;
-  const float d = 0.59f;
-  const float e = 0.14f;
-
-  return glm::clamp((v * (a * v + b)) / (v * (c * v + d) + e), 0.0f, 1.0f);
-}
-
-glm::u8vec3 linearToSRGB8(glm::vec3 hdrColor) {
-  // 1. map high dynamic range values to [0, 1]
-  glm::vec3 ldrColor = toneMapACES(hdrColor);
-
-  // 2. Apply gamma correction (2.2 sRGB gamma)
-  ldrColor = glm::pow(ldrColor, glm::vec3(1.0f / 2.2f));
-
-  // 3. convert to u8vec3
-  return glm::u8vec3(glm::clamp(ldrColor, 0.0f, 1.0f) * 255.0f + 0.5f);
-}
-
 /**
  * This function is called every time the user interface is rendered. When
  * this function returns, the value of the image buffer will be displayed.
@@ -545,7 +525,7 @@ void UpdatePathTracer() {
 
       color /= (float)prt::sampleCount;
 
-      auto output = linearToSRGB8(color);
+      auto output = prt::linearToSRGB8(color);
 
       // set the associated pixel color based on the ray direction
       const auto index = (yi * s * 3) + (xi * 3);

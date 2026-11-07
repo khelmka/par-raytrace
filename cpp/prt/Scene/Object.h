@@ -1,7 +1,7 @@
 #pragma once
 
-#include "Object/HitResult.h"
-#include "Object/Ray.h"
+#include "prt/Ray.h"
+#include "prt/Scene/HitResult.h"
 
 namespace prt {
 class Object {

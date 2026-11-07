@@ -5,8 +5,8 @@
 #include <memory>
 #include <vector>
 
-#include "Object/Object.h"
-#include "Object/Sphere.h"
+#include "prt/Scene/Object.h"
+#include "prt/Scene/Sphere.h"
 
 namespace prt {
 struct Scene final : public Object {

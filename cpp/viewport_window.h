@@ -17,8 +17,8 @@
 #include <imgui.h>
 
 // Project includes
-#include "Object/Scene.h"
 #include "imgui_window.h"
+#include "prt/Scene/Scene.h"
 
 // The image buffer (interleaved 8-bit RGB) and its size, defined in display.cpp
 extern std::vector<unsigned char> image_buffer;
