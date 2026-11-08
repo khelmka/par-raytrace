@@ -4,14 +4,18 @@
 #include <iostream>
 #include <map>
 #include <memory>
+#include <queue>
 #include <random>
 #include <span>
+#include <utility>
 #include <vector>
 
 // Project includes
 #include <tira/graphics/camera.h>
 
 // Objects
+#include <thread>
+
 #include "prt/Ray.h"
 #include "prt/Scene/Builder/DefaultSceneBuilder.h"
 #include "prt/Scene/Builder/ExampleSceneBuilder.h"
@@ -31,32 +35,6 @@ extern std::vector<unsigned char> image_buffer;
 extern size_t s_exp;
 
 tira::graphics::Camera camera;
-
-/**
- * This function is called when the program is loaded. Use it to initialize
- * the path tracer as necessary. For example, you can load models (like
- * objects), initialize data structures, etc.
- */
-
-// maps a scene name to a scene object
-std::map<std::string, std::shared_ptr<prt::Scene>> scenes;
-
-std::weak_ptr<prt::Scene> activeScene;
-
-void InitializePathTracer() {
-  activeScene = scenes.insert_or_assign("Default Scene"s, prt::defaultSceneBuilder()).first->second;
-
-  scenes.insert_or_assign("Example Scene"s, prt::exampleSceneBuilder());
-  scenes.insert_or_assign("Random Scene"s, prt::randomSceneBuilder());
-  scenes.insert_or_assign("Spiral Scene"s, prt::spiralSceneBuilder());
-
-
-  // allocate the image buffer and clear it (set it to zero)
-  if (s_exp > 0) {
-    image_buffer.resize(pow(2, s_exp) * pow(2, s_exp) * 3);
-    std::fill(image_buffer.begin(), image_buffer.end(), 0);
-  }
-}
 
 namespace prt {
 // maximum number of bounces
@@ -108,6 +86,10 @@ float power = 100.f;
 
 glm::vec3 environmentColor = glm::vec3(0.1f, 0.1f, 0.1f);
 }  // namespace prt
+
+namespace prt {
+std::queue<int> eventQueue;
+}
 
 // Sample lights
 glm::vec3 LightRay(const std::shared_ptr<prt::Scene>& scene, const prt::Ray& r, std::shared_ptr<prt::Light>& light,
@@ -264,6 +246,79 @@ glm::vec3 LaunchRay(const std::shared_ptr<prt::Scene>& scene, const prt::Ray& ra
   return resultantLight;
 }
 
+std::vector<prt::Ray> jobs;
+
+/**
+ * This function is called when the program is loaded. Use it to initialize
+ * the path tracer as necessary. For example, you can load models (like
+ * objects), initialize data structures, etc.
+ */
+
+// maps a scene name to a scene object
+std::map<std::string, std::shared_ptr<prt::Scene>> scenes;
+
+std::weak_ptr<prt::Scene> activeScene;
+
+std::atomic_int jobId;
+
+std::vector<std::jthread> workers;
+
+void InitializePathTracer() {
+  activeScene = scenes.insert_or_assign("Default Scene"s, prt::defaultSceneBuilder()).first->second;
+
+  scenes.insert_or_assign("Example Scene"s, prt::exampleSceneBuilder());
+  scenes.insert_or_assign("Random Scene"s, prt::randomSceneBuilder());
+  scenes.insert_or_assign("Spiral Scene"s, prt::spiralSceneBuilder());
+
+  // create worker threads
+  const auto hc = std::thread::hardware_concurrency();
+  std::cout << "hardware concurrency: " << hc << std::endl;
+
+  // use half but no less than 2 threads
+  const auto workerCount = std::max(2u, hc / 2u);
+
+  jobs.resize(pow(2, s_exp) * pow(2, s_exp));
+
+  for (int i{}; i < workerCount; i++) {
+    workers.emplace_back(
+        [](std::shared_ptr<prt::Scene> scene, const int kLastJobIndex) {
+          std::cout << "Worker thread's id: " << std::this_thread::get_id() << std::endl;
+
+          while (true) {
+            // goal: process the queue of jobs (pixel rendering)
+
+            // iterate until we are above the max number of pixels
+
+            // read current value, increment by 1 atomically
+            auto jobIndex = jobId.fetch_add(1, std::memory_order::relaxed);
+
+            while (std::cmp_less(jobIndex, kLastJobIndex)) {
+              // peform rendering here
+              const prt::Ray& ray = jobs.at(jobIndex);
+
+              glm::vec3 color = LaunchRay(scene, ray, prt::depthLimit - 1);
+
+              auto output = prt::linearToSRGB8(color);
+
+              // set the associated pixel color based on the ray direction
+              image_buffer.at(jobIndex * 3 + 0) = output.r;
+              image_buffer.at(jobIndex * 3 + 1) = output.g;
+              image_buffer.at(jobIndex * 3 + 2) = output.b;
+
+              jobIndex = jobId.fetch_add(1, std::memory_order::relaxed);
+            }
+          }
+        },
+        activeScene.lock(), pow(2, s_exp) * pow(2, s_exp));
+  }
+
+  // allocate the image buffer and clear it (set it to zero)
+  if (s_exp > 0) {
+    image_buffer.resize(pow(2, s_exp) * pow(2, s_exp) * 3);
+    std::fill(image_buffer.begin(), image_buffer.end(), 0);
+  }
+}
+
 /**
  * This function is called every time the user interface is rendered. When
  * this function returns, the value of the image buffer will be displayed.
@@ -271,40 +326,54 @@ glm::vec3 LaunchRay(const std::shared_ptr<prt::Scene>& scene, const prt::Ray& ra
  * visual feedback ever frame.
  */
 void UpdatePathTracer() {
-  auto scene = activeScene.lock();
-  if (!scene) {
-    return;
-  }
+  // auto scene = activeScene.lock();
+  // if (!scene) {
+  //   return;
+  // }
 
   const int s = std::pow(2, s_exp);
   const auto dx = 1.0f / s;
 
-  for (int yi{}; yi < s; yi++) {
-    for (int xi{}; xi < s; xi++) {
-      const glm::vec3 rayvec = glm::normalize(camera.Ray(-0.5f + xi * dx, -0.5f + yi * dx));
+  if (!prt::eventQueue.empty()) {
+    auto event = prt::eventQueue.front();
+    prt::eventQueue.pop();
 
-      prt::Ray ray;
+    std::fill(image_buffer.begin(), image_buffer.end(), 0);
+    // jobs.clear();
 
-      // repeat process of shooting rays from camera multiple times to compute the pixel color
-      glm::vec3 color{};
-      for (int sample{}; sample < prt::sampleCount; sample++) {
-        // calculate a ray(p0, v0)
-        ray.origin = camera.Position();
-        ray.direction = rayvec;
+    for (int yi{}; yi < s; yi++) {
+      for (int xi{}; xi < s; xi++) {
+        const glm::vec3 direction = glm::normalize(camera.Ray(-0.5f + xi * dx, -0.5f + yi * dx));
 
-        color = color + LaunchRay(scene, ray, prt::depthLimit - 1);
+        // origin, direction
+        // jobs.emplace_back(camera.Position(), direction);
+        jobs.at((yi * s) + (xi)) = prt::Ray(camera.Position(), direction);
+
+        // prt::Ray ray;
+
+        // // repeat process of shooting rays from camera multiple times to compute the pixel color
+        // glm::vec3 color{};
+        // for (int sample{}; sample < prt::sampleCount; sample++) {
+        //   // calculate a ray(p0, v0)
+        //   ray.origin = camera.Position();
+        //   ray.direction = direction;
+
+        //   color = color + LaunchRay(scene, ray, prt::depthLimit - 1);
+        // }
+
+        // color /= (float)prt::sampleCount;
+
+        // auto output = prt::linearToSRGB8(color);
+
+        // // set the associated pixel color based on the ray direction
+        // const auto index = (yi * s * 3) + (xi * 3);
+
+        // image_buffer.at(index + 0) = output.r;
+        // image_buffer.at(index + 1) = output.g;
+        // image_buffer.at(index + 2) = output.b;
       }
-
-      color /= (float)prt::sampleCount;
-
-      auto output = prt::linearToSRGB8(color);
-
-      // set the associated pixel color based on the ray direction
-      const auto index = (yi * s * 3) + (xi * 3);
-
-      image_buffer.at(index + 0) = output.r;
-      image_buffer.at(index + 1) = output.g;
-      image_buffer.at(index + 2) = output.b;
     }
+
+    jobId.store(0, std::memory_order::relaxed);
   }
 }

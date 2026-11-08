@@ -5,6 +5,7 @@
 #include <cmath>
 #include <iostream>
 #include <numbers>
+#include <queue>
 
 // Library includes
 #include <imgui.h>
@@ -73,6 +74,10 @@ extern float power;
 extern glm::vec3 environmentColor;
 }  // namespace prt
 
+namespace prt {
+extern std::queue<int> eventQueue;
+}
+
 /**
  * @brief Provides ImGui widgets that place the camera on a sphere centered at
  * the origin and set its field of view.
@@ -86,38 +91,48 @@ class LightingWindow : public ImguiWindow {
   void Render() override {
     ImGui::Begin("Lighting");
 
-    ImGui::InputInt("Depth Limit", &prt::depthLimit, 1, 0, 100);
-    ImGui::InputInt("Sample Count (path tracing)", &prt::sampleCount, 1, 0, 100);
+    int changed{};
+
+    changed += ImGui::InputInt("Depth Limit", &prt::depthLimit, 1, 0, 100);
+    changed += ImGui::InputInt("Sample Count (path tracing)", &prt::sampleCount, 1, 0, 100);
 
     ImGui::SeparatorText("Ambient Light");
-    ImGui::Checkbox("Simulate Ambient Light?", &prt::flagSimulateAmbientLight);
-    ImGui::ColorEdit3("Ambient Light Color", glm::value_ptr(prt::environmentColor));
-    ImGui::SliderFloat("Ambient Light Multiplier", &prt::ambientLightMultiplier, 0.f, 1.f);
-    
+    changed += ImGui::Checkbox("Simulate Ambient Light?", &prt::flagSimulateAmbientLight);
+    changed += ImGui::ColorEdit3("Ambient Light Color", glm::value_ptr(prt::environmentColor));
+    changed += ImGui::SliderFloat("Ambient Light Multiplier", &prt::ambientLightMultiplier, 0.f, 1.f);
+
     ImGui::SeparatorText("Incident Light");
-    ImGui::Checkbox("Simulate Incident Lights?", &prt::flagSimulateIncidentLights);
-    ImGui::Checkbox("Simulate Incident Light Diffuse Reflection?", &prt::flagSimulateIncidentLightDiffuseReflection);
-    ImGui::SliderFloat("Incident Light Diffuse Reflection Multiplier", &prt::diffuseReflectionMultiplier, 0.f, 1.f);
-    ImGui::Checkbox("Simulate Incident Light Specular Reflection?", &prt::flagSimulateIncidentLightSpecularReflection);
-    ImGui::SliderFloat("Incident Light Specular Reflection Multiplier", &prt::specularReflectionMultiplier, 0.f, 1.f);
-    ImGui::InputFloat("Incident Light Specular Reflection Power", &prt::power);
-    
+    changed += ImGui::Checkbox("Simulate Incident Lights?", &prt::flagSimulateIncidentLights);
+    changed += ImGui::Checkbox("Simulate Incident Light Diffuse Reflection?",
+                               &prt::flagSimulateIncidentLightDiffuseReflection);
+    changed +=
+        ImGui::SliderFloat("Incident Light Diffuse Reflection Multiplier", &prt::diffuseReflectionMultiplier, 0.f, 1.f);
+    changed += ImGui::Checkbox("Simulate Incident Light Specular Reflection?",
+                               &prt::flagSimulateIncidentLightSpecularReflection);
+    changed += ImGui::SliderFloat("Incident Light Specular Reflection Multiplier", &prt::specularReflectionMultiplier,
+                                  0.f, 1.f);
+    changed += ImGui::InputFloat("Incident Light Specular Reflection Power", &prt::power);
+
     ImGui::SeparatorText("Emissive Light");
-    ImGui::Checkbox("Simulate Emissive Light?", &prt::flagSimulateEmissiveLight);
-    ImGui::SliderFloat("Emissive Light Multiplier", &prt::emissiveLightMultiplier, 0.f, 1.f);
-    
+    changed += ImGui::Checkbox("Simulate Emissive Light?", &prt::flagSimulateEmissiveLight);
+    changed += ImGui::SliderFloat("Emissive Light Multiplier", &prt::emissiveLightMultiplier, 0.f, 1.f);
+
     ImGui::SeparatorText("Reflection");
-    ImGui::Checkbox("Simulate Reflections?", &prt::flagSimulateReflections);
-    ImGui::SliderFloat("Reflection Light Multiplier", &prt::reflectionMultiplier, 0.f, 1.f);
-    
+    changed += ImGui::Checkbox("Simulate Reflections?", &prt::flagSimulateReflections);
+    changed += ImGui::SliderFloat("Reflection Light Multiplier", &prt::reflectionMultiplier, 0.f, 1.f);
+
     ImGui::SeparatorText("Refractions");
-    ImGui::Checkbox("Simulate Refractions?", &prt::flagSimulateRefractions);
-    ImGui::SliderFloat("Refraction Light Multiplier", &prt::refractionMultiplier, 0.f, 1.f);
-    
+    changed += ImGui::Checkbox("Simulate Refractions?", &prt::flagSimulateRefractions);
+    changed += ImGui::SliderFloat("Refraction Light Multiplier", &prt::refractionMultiplier, 0.f, 1.f);
+
     ImGui::SeparatorText("Debugging");
-    ImGui::Checkbox("Debug Show Normals?", &prt::flagShowNormals);
-    ImGui::Checkbox("Debug Show Depth?", &prt::flagShowDepth);
-    ImGui::Checkbox("Debug Show Incoming Ray dot Surface Normal?", &prt::flagShowDotProduct);
+    changed += ImGui::Checkbox("Debug Show Normals?", &prt::flagShowNormals);
+    changed += ImGui::Checkbox("Debug Show Depth?", &prt::flagShowDepth);
+    changed += ImGui::Checkbox("Debug Show Incoming Ray dot Surface Normal?", &prt::flagShowDotProduct);
+
+    if (changed) {
+      prt::eventQueue.emplace(0);
+    }
 
     ImGui::End();
   }
