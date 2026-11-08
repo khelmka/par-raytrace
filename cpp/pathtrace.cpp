@@ -1,5 +1,6 @@
 // Standard library includes
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <iostream>
 #include <map>
@@ -246,13 +247,12 @@ glm::vec3 LaunchRay(const std::shared_ptr<prt::Scene>& scene, const prt::Ray& ra
   return resultantLight;
 }
 
-std::vector<prt::Ray> jobs;
+struct JobDescription {
+  int x0, x1;
+  int y0, y1;
+};
 
-/**
- * This function is called when the program is loaded. Use it to initialize
- * the path tracer as necessary. For example, you can load models (like
- * objects), initialize data structures, etc.
- */
+std::vector<JobDescription> jobs;
 
 // maps a scene name to a scene object
 std::map<std::string, std::shared_ptr<prt::Scene>> scenes;
@@ -263,21 +263,42 @@ std::atomic_int jobId;
 
 std::vector<std::jthread> workers;
 
+// goal: each pixel is 4 bytes
+// split a job into one cache line to prevent false sharing
+// -> each job must process 16 pixels
+
+// each job must process 16x16 pixel region
+
+// -> for a 256x256 pixel image
+// there will be 256 jobs
+constexpr int kPixelSize = sizeof(glm::u8vec4);
+constexpr int kJobSize = std::hardware_destructive_interference_size / kPixelSize;
+int kJobCount{};
+
+const unsigned kNumChannels = 4;
+
+/**
+ * This function is called when the program is loaded. Use it to initialize
+ * the path tracer as necessary. For example, you can load models (like
+ * objects), initialize data structures, etc.
+ */
 void InitializePathTracer() {
-  activeScene = scenes.insert_or_assign("Default Scene"s, prt::defaultSceneBuilder()).first->second;
+  kJobCount = std::pow(std::pow(2, s_exp) / kJobSize, 2);
+
+  scenes.insert_or_assign("Default Scene"s, prt::defaultSceneBuilder());
 
   scenes.insert_or_assign("Example Scene"s, prt::exampleSceneBuilder());
   scenes.insert_or_assign("Random Scene"s, prt::randomSceneBuilder());
-  scenes.insert_or_assign("Spiral Scene"s, prt::spiralSceneBuilder());
+  activeScene = scenes.insert_or_assign("Spiral Scene"s, prt::spiralSceneBuilder()).first->second;
 
   // create worker threads
   const auto hc = std::thread::hardware_concurrency();
   std::cout << "hardware concurrency: " << hc << std::endl;
 
   // use half but no less than 2 threads
-  const auto workerCount = std::max(2u, hc / 2u);
+  const auto workerCount = std::max(2u, hc / 2);
 
-  jobs.resize(pow(2, s_exp) * pow(2, s_exp));
+  jobs.resize(kJobCount);
 
   for (int i{}; i < workerCount; i++) {
     workers.emplace_back(
@@ -286,35 +307,47 @@ void InitializePathTracer() {
 
           while (true) {
             // goal: process the queue of jobs (pixel rendering)
-
             // iterate until we are above the max number of pixels
-
             // read current value, increment by 1 atomically
             auto jobIndex = jobId.fetch_add(1, std::memory_order::relaxed);
 
+            const int s = std::pow(2, s_exp);
+            const auto dx = 1.0f / s;
+
             while (std::cmp_less(jobIndex, kLastJobIndex)) {
-              // peform rendering here
-              const prt::Ray& ray = jobs.at(jobIndex);
+              auto& jd = jobs.at(jobIndex);
 
-              glm::vec3 color = LaunchRay(scene, ray, prt::depthLimit - 1);
+              for (int yi = jd.y0; yi < jd.y1; yi++) {
+                for (int xi = jd.x0; xi < jd.x1; xi++) {
+                  const glm::vec3 position = camera.Position();
+                  const glm::vec3 direction = glm::normalize(camera.Ray(-0.5f + xi * dx, -0.5f + yi * dx));
 
-              auto output = prt::linearToSRGB8(color);
+                  const prt::Ray ray(position, direction);
 
-              // set the associated pixel color based on the ray direction
-              image_buffer.at(jobIndex * 3 + 0) = output.r;
-              image_buffer.at(jobIndex * 3 + 1) = output.g;
-              image_buffer.at(jobIndex * 3 + 2) = output.b;
+                  glm::vec3 color = LaunchRay(scene, ray, prt::depthLimit - 1);
+
+                  auto output = prt::linearToSRGB8(color);
+
+                  // set the associated pixel color based on the ray direction
+                  const auto index = (yi * s * kNumChannels) + (xi * kNumChannels);
+
+                  image_buffer.at(index + 0) = output.r;
+                  image_buffer.at(index + 1) = output.g;
+                  image_buffer.at(index + 2) = output.b;
+                  image_buffer.at(index + 3) = 255;
+                }
+              }
 
               jobIndex = jobId.fetch_add(1, std::memory_order::relaxed);
             }
           }
         },
-        activeScene.lock(), pow(2, s_exp) * pow(2, s_exp));
+        activeScene.lock(), kJobCount);
   }
 
   // allocate the image buffer and clear it (set it to zero)
   if (s_exp > 0) {
-    image_buffer.resize(pow(2, s_exp) * pow(2, s_exp) * 3);
+    image_buffer.resize(pow(2, s_exp) * pow(2, s_exp) * kNumChannels);
     std::fill(image_buffer.begin(), image_buffer.end(), 0);
   }
 }
@@ -331,23 +364,29 @@ void UpdatePathTracer() {
   //   return;
   // }
 
-  const int s = std::pow(2, s_exp);
-  const auto dx = 1.0f / s;
-
   if (!prt::eventQueue.empty()) {
     auto event = prt::eventQueue.front();
     prt::eventQueue.pop();
 
     std::fill(image_buffer.begin(), image_buffer.end(), 0);
-    // jobs.clear();
 
-    for (int yi{}; yi < s; yi++) {
-      for (int xi{}; xi < s; xi++) {
-        const glm::vec3 direction = glm::normalize(camera.Ray(-0.5f + xi * dx, -0.5f + yi * dx));
+    const int s = std::pow(2, s_exp);
+
+    for (int yi{}; yi < (s / kJobSize); yi++) {
+      for (int xi{}; xi < (s / kJobSize); xi++) {
+        JobDescription description;
+        description.x0 = (xi + 0) * kJobSize;
+        description.x1 = (xi + 1) * kJobSize;
+
+        description.y0 = (yi + 0) * kJobSize;
+        description.y1 = (yi + 1) * kJobSize;
+
+        jobs.at((yi * kJobSize) + (xi)) = description;
 
         // origin, direction
         // jobs.emplace_back(camera.Position(), direction);
-        jobs.at((yi * s) + (xi)) = prt::Ray(camera.Position(), direction);
+        // const glm::vec3 direction = glm::normalize(camera.Ray(-0.5f + xi * dx, -0.5f + yi * dx));
+        // jobs.at((yi * s) + (xi)) = prt::Ray(camera.Position(), direction);
 
         // prt::Ray ray;
 
@@ -366,7 +405,7 @@ void UpdatePathTracer() {
         // auto output = prt::linearToSRGB8(color);
 
         // // set the associated pixel color based on the ray direction
-        // const auto index = (yi * s * 3) + (xi * 3);
+        // const auto index = (yi * s * kNumChannels) + (xi * kNumChannels);
 
         // image_buffer.at(index + 0) = output.r;
         // image_buffer.at(index + 1) = output.g;

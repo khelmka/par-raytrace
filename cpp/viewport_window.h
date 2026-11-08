@@ -60,12 +60,12 @@ class ViewportWindow : public ImguiWindow {
     size_t sx = std::pow(2, s_exp);
     size_t sy = sx;
     if (sx != tex_sx_ || sy != tex_sy_) {
-      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, static_cast<GLsizei>(sx), static_cast<GLsizei>(sy), 0, GL_RGB,
+      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, static_cast<GLsizei>(sx), static_cast<GLsizei>(sy), 0, GL_RGBA,
                    GL_UNSIGNED_BYTE, image_buffer.data());
       tex_sx_ = sx;
       tex_sy_ = sy;
     } else {
-      glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, static_cast<GLsizei>(sx), static_cast<GLsizei>(sy), GL_RGB,
+      glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, static_cast<GLsizei>(sx), static_cast<GLsizei>(sy), GL_RGBA,
                       GL_UNSIGNED_BYTE, image_buffer.data());
     }
   }
@@ -86,7 +86,7 @@ class ViewportWindow : public ImguiWindow {
     size_t sx = std::pow(2, s_exp);
     size_t sy = sx;
 
-    if (sx == 0 || sy == 0 || image_buffer.size() < sx * sy * 3) {
+    if (sx == 0 || sy == 0 || image_buffer.size() < sx * sy * 4) {
       ImGui::TextUnformatted("No image");
       ImGui::End();
       return;
