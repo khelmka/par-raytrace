@@ -15,13 +15,13 @@ class Sphere final : public Object, public std::enable_shared_from_this<Sphere> 
 
   Sphere() noexcept = default;
 
-  virtual HitResult hit(const Ray& ray) const noexcept final override {
+  virtual HitResult hit(const Ray* ray) const noexcept final override {
     HitResult res;
 
     float t0, t1;  // Solutions for t if the ray intersects
 
-    glm::vec3 L = center - ray.origin;
-    float tca = glm::dot(L, ray.direction);
+    glm::vec3 L = center - ray->origin;
+    float tca = glm::dot(L, ray->direction);
     if (tca < 0) {
       return res;
     }
@@ -47,13 +47,13 @@ class Sphere final : public Object, public std::enable_shared_from_this<Sphere> 
     const float t = t0;
 
     res.t = t;
-    res.point = ray.origin + ray.direction * t;
+    res.point = ray->origin + ray->direction * t;
 
     // normal on the outside of the sphere surface
     const auto outward_normal = glm::normalize(res.point - center);
 
     // this is an inside face?
-    res.front_face = glm::dot(ray.direction, outward_normal) < 0.f;
+    res.front_face = glm::dot(ray->direction, outward_normal) < 0.f;
     res.surfaceNormal = res.front_face ? outward_normal : -outward_normal;
 
     res.sphere = shared_from_this();
@@ -64,9 +64,9 @@ class Sphere final : public Object, public std::enable_shared_from_this<Sphere> 
   // virtual HitResult hit(const Ray& ray) const noexcept final override {
   //   HitResult output;
 
-  //   const auto oc = ray.origin - center;
-  //   const auto a = glm::dot(ray.direction, ray.direction);
-  //   const auto b = 2.0f * glm::dot(oc, ray.direction);
+  //   const auto oc = ray->origin - center;
+  //   const auto a = glm::dot(ray->direction, ray->direction);
+  //   const auto b = 2.0f * glm::dot(oc, ray->direction);
   //   const auto c = glm::dot(oc, oc) - radius * radius;
   //   const auto discriminant = b * b - 4 * a * c;
 
@@ -81,13 +81,13 @@ class Sphere final : public Object, public std::enable_shared_from_this<Sphere> 
   //     }
 
   //     output.t = t;
-  //     output.point = ray.origin + ray.direction * t;
+  //     output.point = ray->origin + ray->direction * t;
 
   //     // normal on the outside of the sphere surface
   //     const auto outward_normal = glm::normalize(output.point - center);
 
   //     // this is an inside face?
-  //     output.front_face = glm::dot(ray.direction, outward_normal) < 0.f;
+  //     output.front_face = glm::dot(ray->direction, outward_normal) < 0.f;
   //     output.surfaceNormal = output.front_face ? outward_normal : -outward_normal;
   //     output.sphere = shared_from_this();
   //     // rec.surfaceNormal = outward_normal;

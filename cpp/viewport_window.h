@@ -26,7 +26,11 @@ extern size_t s_exp;
 
 // maps a scene name to a scene object
 extern std::map<std::string, std::shared_ptr<prt::Scene>> scenes;
-extern std::weak_ptr<prt::Scene> activeScene;
+extern prt::Scene* activeScene;
+
+namespace prt {
+extern std::queue<int> eventQueue;
+}
 
 /**
  * Displays the contents of image_buffer as an image. The buffer is uploaded to
@@ -101,7 +105,7 @@ class ViewportWindow : public ImguiWindow {
       }
 
       for (auto& [name, scene] : ::scenes) {
-        const auto flags = (scene == activeScene.lock()) ? ImGuiTabItemFlags_SetSelected : 0;
+        const auto flags = (scene.get() == activeScene) ? ImGuiTabItemFlags_SetSelected : 0;
 
         if (ImGui::BeginTabItem(name.c_str(), nullptr, flags)) {
           ImGui::EndTabItem();
@@ -109,7 +113,8 @@ class ViewportWindow : public ImguiWindow {
 
         if (ImGui::IsItemHovered()) {
           if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
-            ::activeScene = scene;
+            ::activeScene = scene.get();
+            prt::eventQueue.emplace(0);
           }
         }
       }
