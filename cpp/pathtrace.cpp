@@ -21,6 +21,7 @@
 #include <thread>
 
 #include "prt/Algorithm/LaunchRay.h"
+#include "prt/JobAssignmentScheme.h"
 #include "prt/JobDescription.h"
 #include "prt/JobStatus.h"
 #include "prt/Ray.h"
@@ -38,6 +39,7 @@
 #include "prt/Utils.h"
 
 using namespace std::literals::string_literals;
+using namespace std::literals::string_view_literals;
 
 extern std::vector<unsigned char> image_buffer;
 extern size_t s_exp;
@@ -77,6 +79,20 @@ const unsigned kNumChannels = 4;
 #include "viewport_window.h"
 
 int main(int argc, char** argv) {
+  const auto jobScheme = [&argc, &argv]() -> prt::JobAssignmentScheme {
+    if (std::cmp_greater(argc, 1)) {
+      const std::string_view view(argv[1]);
+      if (const auto it = prt::cmdlArgSchemeMap.find(view); it != prt::cmdlArgSchemeMap.end()) {
+        return it->second;
+      }
+    }
+    return prt::JobAssignmentScheme::kDynamic;
+  }();
+
+  if (const auto it = prt::schemeTypeNameMap.find(jobScheme); it != prt::schemeTypeNameMap.end()) {
+    std::cout << "Active job assignment scheme: " << it->second << std::endl;
+  }
+
   // initialize OpenGL, GLFW and ImGui
   ImguiManager manager;
 
