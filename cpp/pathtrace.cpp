@@ -17,11 +17,12 @@
 #include <tira/graphics/camera.h>
 
 // Objects
-#include <thread>
 #include <condition_variable>
+#include <thread>
 
 #include "prt/Algorithm/LaunchRay.h"
 #include "prt/JobDescription.h"
+#include "prt/JobStatus.h"
 #include "prt/Ray.h"
 #include "prt/Scene/Builder/DefaultSceneBuilder.h"
 #include "prt/Scene/Builder/ExampleSceneBuilder.h"
@@ -47,8 +48,6 @@ namespace prt {
 std::queue<int> eventQueue;
 }
 
-std::vector<prt::JobDescription> jobs;
-
 // maps a scene name to a scene object
 std::map<std::string, std::shared_ptr<prt::Scene>> scenes;
 
@@ -57,8 +56,6 @@ prt::Scene* activeScene;
 prt::SceneContext sceneContext;
 
 std::atomic_int jobId;
-
-std::vector<std::jthread> workers;
 
 // goal: each pixel is 4 bytes
 // split a job into one cache line to prevent false sharing
@@ -91,8 +88,12 @@ int main(int argc, char** argv) {
   manager.AddWindow(std::make_unique<ControlWindow>());
   manager.AddWindow(std::make_unique<LightingWindow>());
 
+  // the lifetime of the worker threads must end before all referenced variables
+  std::vector<std::jthread> workers;
+
   // 1. Initialize the path tracer
-  kJobCount = std::pow(std::pow(2, s_exp) / kJobSize, 2);
+  const auto kImageSize = std::pow(2, s_exp);
+  kJobCount = std::pow(kImageSize / kJobSize, 2);
 
   activeScene = scenes.insert_or_assign("Default Scene"s, prt::defaultSceneBuilder()).first->second.get();
   scenes.insert_or_assign("Example Scene"s, prt::exampleSceneBuilder());
@@ -106,59 +107,72 @@ int main(int argc, char** argv) {
   // use half but no less than 2 threads
   const auto workerCount = std::max(2u, hc / 2);
 
+  std::vector<prt::JobDescription> jobs;
   jobs.resize(kJobCount);
 
   // Synchronization
   // https://en.cppreference.com/cpp/thread/condition_variable
-  std::condition_variable cv;
+  std::condition_variable_any cv_any;
   std::mutex cv_m;
 
-  bool job_in_progress = false;
+  auto jobStatus = prt::JobStatus::kWaiting;
 
-  std::chrono::steady_clock::time_point start;
-  std::barrier jobStartThreadBarrier(workerCount, [&cv, &cv_m, &job_in_progress, &start]() {
+  // job starting timestamp
+  std::chrono::steady_clock::time_point jobStartTs;
+
+  std::barrier jobStartThreadBarrier(workerCount, [&cv_any, &cv_m, &jobStatus, &jobStartTs]() {
     // reset the image buffer at this point
     std::fill(image_buffer.begin(), image_buffer.end(), 0);
 
-    // cv.notify_all();
+    {
+      std::lock_guard<std::mutex> lk(cv_m);
+      jobStatus = prt::JobStatus::kInProgress;
+    }
 
     // reset the latch here
     std::cout << "Jobs started" << std::endl;
-    start = std::chrono::steady_clock::now();
+    jobStartTs = std::chrono::steady_clock::now();
   });
 
-  std::barrier jobEndThreadBarrier(workerCount, [&cv, &cv_m, &job_in_progress, &start]() {
+  std::barrier jobEndThreadBarrier(workerCount, [&cv_any, &cv_m, &jobStatus, &jobStartTs]() {
     {
       std::lock_guard<std::mutex> lk(cv_m);
-      job_in_progress = false;
+      jobStatus = prt::JobStatus::kWaiting;
     }
 
     const auto now = std::chrono::steady_clock::now();
-    const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(now - start);
+    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - jobStartTs);
 
-    std::cout << "Jobs ended" << std::endl;
-    std::cout << "elapsed: " << elapsed << std::endl;
+    std::cout << "Jobs ended: " << elapsed << std::endl;
   });
 
   for (int i{}; i < workerCount; i++) {
     workers.emplace_back(
-        [&jobStartThreadBarrier, &jobEndThreadBarrier, &cv, &cv_m, &job_in_progress](std::stop_token stoken, prt::Scene* const& activeScene,
-                                                       prt::SceneContext const& context, const int kLastJobIndex) {
+        [&jobs, &jobStartThreadBarrier, &jobEndThreadBarrier, &cv_any, &cv_m, &jobStatus](
+            std::stop_token stoken, prt::Scene* const& activeScene, prt::SceneContext const& context,
+            const int kLastJobIndex) {
           while (!stoken.stop_requested()) {
-            {
+            // wait for a job status changed or stop request
+            const bool success = [&cv_any, &cv_m, &stoken, &jobStatus]() {
               std::unique_lock lk(cv_m);
-              cv.wait(lk, [&job_in_progress](){ return job_in_progress; });
-            }
+              return cv_any.wait(lk, stoken, [&jobStatus]() { return jobStatus == prt::JobStatus::kInProgress; });
+            }();
 
-            jobStartThreadBarrier.arrive_and_wait();
+            if (success) {
+              jobStartThreadBarrier.arrive_and_wait();
+            } else {
+              jobStartThreadBarrier.arrive_and_drop();
+              jobEndThreadBarrier.arrive_and_drop();
+              return;
+            }
 
             // goal: process the queue of jobs (pixel rendering)
             // iterate until we are above the max number of pixels
             // read current value, increment by 1 atomically
             auto jobIndex = jobId.fetch_add(1, std::memory_order::relaxed);
 
-            const int s = std::pow(2, s_exp);
-            const auto dx = 1.0f / s;
+            const auto kImageSize = std::pow(2, s_exp);
+            const auto dx = 1.0f / kImageSize;
 
             while (std::cmp_less(jobIndex, kLastJobIndex)) {
               auto& jd = jobs.at(jobIndex);
@@ -175,7 +189,7 @@ int main(int argc, char** argv) {
                   auto output = prt::linearToSRGB8(color);
 
                   // set the associated pixel color based on the ray direction
-                  const auto index = (yi * s * kNumChannels) + (xi * kNumChannels);
+                  const auto index = (yi * kImageSize * kNumChannels) + (xi * kNumChannels);
 
                   image_buffer.at(index + 0) = output.r;
                   image_buffer.at(index + 1) = output.g;
@@ -194,11 +208,7 @@ int main(int argc, char** argv) {
         std::cref(activeScene), std::cref(sceneContext), kJobCount);
   }
 
-  // allocate the image buffer and clear it (set it to zero)
-  if (s_exp > 0) {
-    image_buffer.resize(pow(2, s_exp) * pow(2, s_exp) * kNumChannels);
-    std::fill(image_buffer.begin(), image_buffer.end(), 0);
-  }
+  image_buffer.resize(kImageSize * kImageSize * kNumChannels);
 
   prt::eventQueue.emplace(0);
 
@@ -212,19 +222,10 @@ int main(int argc, char** argv) {
       [[maybe_unused]] auto event = prt::eventQueue.front();
       prt::eventQueue.pop();
 
-      // begin jobs
-      {
-        std::lock_guard<std::mutex> lk(cv_m);
-        job_in_progress = true;
-      }
-      cv.notify_all();
+      const auto kImageSize = std::pow(2, s_exp);
 
-      std::fill(image_buffer.begin(), image_buffer.end(), 0);
-
-      const int s = std::pow(2, s_exp);
-
-      for (int yi{}; yi < (s / kJobSize); yi++) {
-        for (int xi{}; xi < (s / kJobSize); xi++) {
+      for (int yi{}; yi < (kImageSize / kJobSize); yi++) {
+        for (int xi{}; xi < (kImageSize / kJobSize); xi++) {
           prt::JobDescription description;
           description.x0 = (xi + 0) * kJobSize;
           description.x1 = (xi + 1) * kJobSize;
@@ -237,6 +238,13 @@ int main(int argc, char** argv) {
       }
 
       jobId.store(0, std::memory_order::relaxed);
+
+      // begin worker threads
+      {
+        std::lock_guard<std::mutex> lk(cv_m);
+        jobStatus = prt::JobStatus::kInProgress;
+      }
+      cv_any.notify_all();
     }
   }
 }
