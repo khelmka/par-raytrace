@@ -249,13 +249,85 @@ int main(int argc, char** argv) {
       break;
     }
     case prt::JobAssignmentScheme::kMixed: {
-      
       break;
     }
     case prt::JobAssignmentScheme::kStatic: {
-      // each thread gets one section of the screen lol
-      
+      for (int i{}; i < workerCount; i++) {
+        workers.emplace_back(
+            [&jobDescription, &jobBeginThreadBarrier, &jobIdleThreadBarrier, &cv_any, &cv_m, &jobStatus](
+                std::stop_token stoken, prt::Scene* const& activeScene, prt::SceneContext const& context,
+                const int taskIndex) {
+              while (!stoken.stop_requested()) {
+                // wait for a job status changed or stop request
+                const bool success = [&cv_any, &cv_m, &stoken, &jobStatus]() {
+                  std::unique_lock lk(cv_m);
+                  return cv_any.wait(lk, stoken, [&jobStatus]() { return jobStatus == prt::JobStatus::kInProgress; });
+                }();
 
+                if (success) {
+                  jobBeginThreadBarrier.arrive_and_wait();
+                } else {
+                  jobBeginThreadBarrier.arrive_and_drop();
+                  jobIdleThreadBarrier.arrive_and_drop();
+                  return;
+                }
+
+                const auto kImageSize = std::pow(2, s_exp);
+                const auto dx = 1.0f / kImageSize;
+
+                auto& task = jobDescription.tasks.at(taskIndex);
+
+                for (int yi = task.y0; yi < task.y1; yi++) {
+                  for (int xi = task.x0; xi < task.x1; xi++) {
+                    const glm::vec3 position = camera.Position();
+                    const glm::vec3 direction = glm::normalize(camera.Ray(-0.5f + xi * dx, -0.5f + yi * dx));
+
+                    const prt::Ray ray(position, direction);
+
+                    glm::vec3 color = prt::LaunchRay(activeScene, &context, &ray, context.depthLimit - 1);
+
+                    auto output = prt::linearToSRGB8(color);
+
+                    // set the associated pixel color based on the ray direction
+                    const auto index = (yi * kImageSize * kNumChannels) + (xi * kNumChannels);
+
+                    image_buffer.at(index + 0) = output.r;
+                    image_buffer.at(index + 1) = output.g;
+                    image_buffer.at(index + 2) = output.b;
+                    image_buffer.at(index + 3) = 255;
+                  }
+                }
+
+                // wait for synchronization among the threads
+                jobIdleThreadBarrier.arrive_and_wait();
+              }
+            },
+            std::cref(activeScene), std::cref(sceneContext), i);
+      }
+
+      prt::eventQueue.emplace(0);
+
+      // enter the render loop
+      while (manager.Running()) {
+        // Render the ImGui interface (displaying the image_buffer)
+        manager.Render();
+
+        // 2. Update the image_buffer
+        if (!prt::eventQueue.empty()) {
+          [[maybe_unused]] auto event = prt::eventQueue.front();
+          prt::eventQueue.pop();
+
+          jobDescription = prt::utils::getJobDescription(kImageSize, workerCount);
+
+          // begin worker threads
+          {
+            std::lock_guard<std::mutex> lk(cv_m);
+            jobStatus = prt::JobStatus::kInProgress;
+          }
+
+          cv_any.notify_all();
+        }
+      }
       break;
     }
   }
