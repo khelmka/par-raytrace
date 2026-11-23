@@ -21,9 +21,11 @@
 #include <thread>
 
 #include "prt/Algorithm/LaunchRay.h"
-#include "prt/JobAssignmentScheme.h"
-#include "prt/JobDescription.h"
-#include "prt/JobStatus.h"
+#include "prt/Job/JobAssignmentScheme.h"
+#include "prt/Job/JobDescription.h"
+#include "prt/Job/JobStatus.h"
+#include "prt/Job/TaskDescription.h"
+#include "prt/Job/Utils.h"
 #include "prt/Ray.h"
 #include "prt/Scene/Builder/DefaultSceneBuilder.h"
 #include "prt/Scene/Builder/ExampleSceneBuilder.h"
@@ -57,7 +59,7 @@ prt::Scene* activeScene;
 
 prt::SceneContext sceneContext;
 
-std::atomic_int jobId;
+std::atomic_int sharedTaskIndex;
 
 // goal: each pixel is 4 bytes
 // split a job into one cache line to prevent false sharing
@@ -123,8 +125,7 @@ int main(int argc, char** argv) {
   // use half but no less than 2 threads
   const auto workerCount = std::max(2u, hc / 2);
 
-  std::vector<prt::JobDescription> jobs;
-  jobs.resize(kJobCount);
+  prt::JobDescription jobDescription;
 
   // Synchronization
   // https://en.cppreference.com/cpp/thread/condition_variable
@@ -136,13 +137,15 @@ int main(int argc, char** argv) {
   // job starting timestamp
   std::chrono::steady_clock::time_point jobStartTs;
 
-  std::barrier jobStartThreadBarrier(workerCount, [&cv_any, &cv_m, &jobStatus, &jobStartTs]() {
+  std::barrier jobBeginThreadBarrier(workerCount, [&cv_any, &cv_m, &jobStatus, &jobStartTs]() {
     std::fill(image_buffer.begin(), image_buffer.end(), 0);
+    sharedTaskIndex.store(0, std::memory_order::relaxed);
+
     std::cout << "Jobs started" << std::endl;
     jobStartTs = std::chrono::steady_clock::now();
   });
 
-  std::barrier jobEndThreadBarrier(workerCount, [&cv_any, &cv_m, &jobStatus, &jobStartTs]() {
+  std::barrier jobIdleThreadBarrier(workerCount, [&cv_any, &cv_m, &jobStatus, &jobStartTs]() {
     {
       std::lock_guard<std::mutex> lk(cv_m);
       jobStatus = prt::JobStatus::kWaiting;
@@ -160,9 +163,9 @@ int main(int argc, char** argv) {
     case prt::JobAssignmentScheme::kDynamic: {
       for (int i{}; i < workerCount; i++) {
         workers.emplace_back(
-            [&jobs, &jobStartThreadBarrier, &jobEndThreadBarrier, &cv_any, &cv_m, &jobStatus](
+            [&jobDescription, &jobBeginThreadBarrier, &jobIdleThreadBarrier, &cv_any, &cv_m, &jobStatus](
                 std::stop_token stoken, prt::Scene* const& activeScene, prt::SceneContext const& context,
-                const int kLastJobIndex) {
+                const int kLastTaskIndex) {
               while (!stoken.stop_requested()) {
                 // wait for a job status changed or stop request
                 const bool success = [&cv_any, &cv_m, &stoken, &jobStatus]() {
@@ -171,26 +174,26 @@ int main(int argc, char** argv) {
                 }();
 
                 if (success) {
-                  jobStartThreadBarrier.arrive_and_wait();
+                  jobBeginThreadBarrier.arrive_and_wait();
                 } else {
-                  jobStartThreadBarrier.arrive_and_drop();
-                  jobEndThreadBarrier.arrive_and_drop();
+                  jobBeginThreadBarrier.arrive_and_drop();
+                  jobIdleThreadBarrier.arrive_and_drop();
                   return;
                 }
 
                 // goal: process the queue of jobs (pixel rendering)
                 // iterate until we are above the max number of pixels
                 // read current value, increment by 1 atomically
-                auto jobIndex = jobId.fetch_add(1, std::memory_order::relaxed);
+                auto taskIndex = sharedTaskIndex.fetch_add(1, std::memory_order::relaxed);
 
                 const auto kImageSize = std::pow(2, s_exp);
                 const auto dx = 1.0f / kImageSize;
 
-                while (std::cmp_less(jobIndex, kLastJobIndex)) {
-                  auto& jd = jobs.at(jobIndex);
+                while (std::cmp_less(taskIndex, kLastTaskIndex)) {
+                  auto& task = jobDescription.tasks.at(taskIndex);
 
-                  for (int yi = jd.y0; yi < jd.y1; yi++) {
-                    for (int xi = jd.x0; xi < jd.x1; xi++) {
+                  for (int yi = task.y0; yi < task.y1; yi++) {
+                    for (int xi = task.x0; xi < task.x1; xi++) {
                       const glm::vec3 position = camera.Position();
                       const glm::vec3 direction = glm::normalize(camera.Ray(-0.5f + xi * dx, -0.5f + yi * dx));
 
@@ -210,14 +213,38 @@ int main(int argc, char** argv) {
                     }
                   }
 
-                  jobIndex = jobId.fetch_add(1, std::memory_order::relaxed);
+                  taskIndex = sharedTaskIndex.fetch_add(1, std::memory_order::relaxed);
                 }
 
                 // wait for synchronization among the threads
-                jobEndThreadBarrier.arrive_and_wait();
+                jobIdleThreadBarrier.arrive_and_wait();
               }
             },
             std::cref(activeScene), std::cref(sceneContext), kJobCount);
+      }
+
+      prt::eventQueue.emplace(0);
+
+      // enter the render loop
+      while (manager.Running()) {
+        // Render the ImGui interface (displaying the image_buffer)
+        manager.Render();
+
+        // 2. Update the image_buffer
+        if (!prt::eventQueue.empty()) {
+          [[maybe_unused]] auto event = prt::eventQueue.front();
+          prt::eventQueue.pop();
+
+          jobDescription = prt::utils::getJobDescription(kImageSize, kJobCount);
+
+          // begin worker threads
+          {
+            std::lock_guard<std::mutex> lk(cv_m);
+            jobStatus = prt::JobStatus::kInProgress;
+          }
+
+          cv_any.notify_all();
+        }
       }
       break;
     }
@@ -226,46 +253,10 @@ int main(int argc, char** argv) {
       break;
     }
     case prt::JobAssignmentScheme::kStatic: {
+      // each thread gets one section of the screen lol
+      
 
       break;
-    }
-  }
-
-  prt::eventQueue.emplace(0);
-
-  // enter the render loop
-  while (manager.Running()) {
-    // Render the ImGui interface (displaying the image_buffer)
-    manager.Render();
-
-    // 2. Update the image_buffer
-    if (!prt::eventQueue.empty()) {
-      [[maybe_unused]] auto event = prt::eventQueue.front();
-      prt::eventQueue.pop();
-
-      const auto kImageSize = std::pow(2, s_exp);
-
-      for (int yi{}; yi < (kImageSize / kJobSize); yi++) {
-        for (int xi{}; xi < (kImageSize / kJobSize); xi++) {
-          prt::JobDescription description;
-          description.x0 = (xi + 0) * kJobSize;
-          description.x1 = (xi + 1) * kJobSize;
-
-          description.y0 = (yi + 0) * kJobSize;
-          description.y1 = (yi + 1) * kJobSize;
-
-          jobs.at((yi * kJobSize) + (xi)) = description;
-        }
-      }
-
-      jobId.store(0, std::memory_order::relaxed);
-
-      // begin worker threads
-      {
-        std::lock_guard<std::mutex> lk(cv_m);
-        jobStatus = prt::JobStatus::kInProgress;
-      }
-      cv_any.notify_all();
     }
   }
 }
