@@ -5,19 +5,20 @@
 #include <memory>
 #include <vector>
 
-#include "Object/Object.h"
-#include "Object/Sphere.h"
+#include "prt/Scene/Light.h"
+#include "prt/Scene/Object.h"
+#include "prt/Scene/Sphere.h"
 
 namespace prt {
 struct Scene final : public Object {
  public:
-  virtual HitResult hit(const Ray& r) const noexcept final override {
+  virtual HitResult hit(const Ray* ray) const noexcept final override {
     float shortestDistance = std::numeric_limits<float>::max();
     HitResult output{};
 
     for (auto&& sphere : spheres) {
-      if (const auto res = sphere->hit(r); res) {
-        const float distance = glm::length(res.point - r.origin);
+      if (const auto res = sphere->hit(ray); res) {
+        const float distance = glm::length(res.point - ray->origin);
         if (distance < shortestDistance) {
           shortestDistance = distance;
           output = res;
@@ -29,7 +30,7 @@ struct Scene final : public Object {
   }
 
  public:
-  std::vector<std::shared_ptr<class Sphere>> spheres;
-  std::vector<std::shared_ptr<class Light>> lights;
+  std::vector<std::shared_ptr<Sphere>> spheres;
+  std::vector<std::shared_ptr<Light>> lights;
 };
 }  // namespace prt

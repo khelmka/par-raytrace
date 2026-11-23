@@ -17,8 +17,8 @@
 #include <imgui.h>
 
 // Project includes
-#include "Object/Scene.h"
 #include "imgui_window.h"
+#include "prt/Scene/Scene.h"
 
 // The image buffer (interleaved 8-bit RGB) and its size, defined in display.cpp
 extern std::vector<unsigned char> image_buffer;
@@ -26,7 +26,11 @@ extern size_t s_exp;
 
 // maps a scene name to a scene object
 extern std::map<std::string, std::shared_ptr<prt::Scene>> scenes;
-extern std::weak_ptr<prt::Scene> activeScene;
+extern prt::Scene* activeScene;
+
+namespace prt {
+extern std::queue<int> eventQueue;
+}
 
 /**
  * Displays the contents of image_buffer as an image. The buffer is uploaded to
@@ -60,12 +64,12 @@ class ViewportWindow : public ImguiWindow {
     size_t sx = std::pow(2, s_exp);
     size_t sy = sx;
     if (sx != tex_sx_ || sy != tex_sy_) {
-      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, static_cast<GLsizei>(sx), static_cast<GLsizei>(sy), 0, GL_RGB,
+      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, static_cast<GLsizei>(sx), static_cast<GLsizei>(sy), 0, GL_RGBA,
                    GL_UNSIGNED_BYTE, image_buffer.data());
       tex_sx_ = sx;
       tex_sy_ = sy;
     } else {
-      glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, static_cast<GLsizei>(sx), static_cast<GLsizei>(sy), GL_RGB,
+      glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, static_cast<GLsizei>(sx), static_cast<GLsizei>(sy), GL_RGBA,
                       GL_UNSIGNED_BYTE, image_buffer.data());
     }
   }
@@ -86,7 +90,7 @@ class ViewportWindow : public ImguiWindow {
     size_t sx = std::pow(2, s_exp);
     size_t sy = sx;
 
-    if (sx == 0 || sy == 0 || image_buffer.size() < sx * sy * 3) {
+    if (sx == 0 || sy == 0 || image_buffer.size() < sx * sy * 4) {
       ImGui::TextUnformatted("No image");
       ImGui::End();
       return;
@@ -101,7 +105,7 @@ class ViewportWindow : public ImguiWindow {
       }
 
       for (auto& [name, scene] : ::scenes) {
-        const auto flags = (scene == activeScene.lock()) ? ImGuiTabItemFlags_SetSelected : 0;
+        const auto flags = (scene.get() == activeScene) ? ImGuiTabItemFlags_SetSelected : 0;
 
         if (ImGui::BeginTabItem(name.c_str(), nullptr, flags)) {
           ImGui::EndTabItem();
@@ -109,7 +113,8 @@ class ViewportWindow : public ImguiWindow {
 
         if (ImGui::IsItemHovered()) {
           if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
-            ::activeScene = scene;
+            ::activeScene = scene.get();
+            prt::eventQueue.emplace(0);
           }
         }
       }

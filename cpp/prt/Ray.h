@@ -12,4 +12,4 @@ struct Ray {
   // direction: v
   glm::vec3 direction;
 };
-}
+}  // namespace prt

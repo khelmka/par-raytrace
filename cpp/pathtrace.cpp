@@ -1,24 +1,41 @@
 // Standard library includes
 #include <algorithm>
+#include <atomic>
+#include <barrier>
+#include <chrono>
 #include <cmath>
 #include <iostream>
 #include <map>
 #include <memory>
+#include <queue>
 #include <random>
 #include <span>
+#include <utility>
 #include <vector>
 
 // Project includes
 #include <tira/graphics/camera.h>
 
 // Objects
-#include "Object/HitResult.h"
-#include "Object/Light.h"
-#include "Object/Object.h"
-#include "Object/Ray.h"
-#include "Object/Scene.h"
-#include "Object/Sphere.h"
-#include "Object/Utils.h"
+#include <condition_variable>
+#include <thread>
+
+#include "prt/Algorithm/LaunchRay.h"
+#include "prt/JobDescription.h"
+#include "prt/JobStatus.h"
+#include "prt/Ray.h"
+#include "prt/Scene/Builder/DefaultSceneBuilder.h"
+#include "prt/Scene/Builder/ExampleSceneBuilder.h"
+#include "prt/Scene/Builder/RandomSceneBuilder.h"
+#include "prt/Scene/Builder/SpiralSceneBuilder.h"
+#include "prt/Scene/HitResult.h"
+#include "prt/Scene/Light.h"
+#include "prt/Scene/Object.h"
+#include "prt/Scene/Scene.h"
+#include "prt/Scene/SceneContext.h"
+#include "prt/Scene/Sphere.h"
+#include "prt/ToneMapper.h"
+#include "prt/Utils.h"
 
 using namespace std::literals::string_literals;
 
@@ -27,532 +44,207 @@ extern size_t s_exp;
 
 tira::graphics::Camera camera;
 
-inline constexpr glm::vec3 kAxisX(1.f, 0.f, 0.f);
-inline constexpr glm::vec3 kAxisY(0.f, 1.f, 0.f);
-inline constexpr glm::vec3 kAxisZ(0.f, 0.f, 1.f);
-
-/**
- * This function is called when the program is loaded. Use it to initialize
- * the path tracer as necessary. For example, you can load models (like
- * objects), initialize data structures, etc.
- */
+namespace prt {
+std::queue<int> eventQueue;
+}
 
 // maps a scene name to a scene object
 std::map<std::string, std::shared_ptr<prt::Scene>> scenes;
 
-std::weak_ptr<prt::Scene> activeScene;
+prt::Scene* activeScene;
 
-void InitializePathTracer() {
-  {
-    // 1. default scene: 10 grey, emissive spheres
-    auto scene = std::make_shared<prt::Scene>();
+prt::SceneContext sceneContext;
 
-    // 1.a Large Base Sphere
-    scene->spheres.emplace_back(new prt::Sphere(glm::vec3(0.f, 0.f, 100.5f), 100.f));
+std::atomic_int jobId;
 
-    // 2. three emissive spheres
-    for (auto&& [angle, emissive] : {
-             std::make_tuple(0.f, glm::vec3(1.0f, 0.0f, 0.0f)),
-             std::make_tuple(120.f, glm::vec3(0.0f, 1.0f, 0.0f)),
-             std::make_tuple(240.f, glm::vec3(0.0f, 0.0f, 1.0f)),
-         }) {
-      auto next = std::make_shared<prt::Sphere>();
+// goal: each pixel is 4 bytes
+// split a job into one cache line to prevent false sharing
+// -> each job must process 16 pixels
 
-      const float radius = 1.f;
+// each job must process 16x16 pixel region
 
-      next->center.x = radius * std::cos((angle) / 180.f * 3.1415f);
-      next->center.y = radius * std::sin((angle) / 180.f * 3.1415f);
-      next->center.z = 0.f;
+// -> for a 256x256 pixel image
+// there will be 256 jobs
+constexpr int kPixelSize = sizeof(glm::u8vec4);
+constexpr int kJobSize = std::hardware_destructive_interference_size / kPixelSize;
+int kJobCount{};
 
-      next->radius = 0.25f;
+const unsigned kNumChannels = 4;
 
-      next->emissive = emissive;
+#include "control_window.h"
+#include "imgui_manager.h"
+#include "lighting_window.h"
+#include "viewport_window.h"
 
-      scene->spheres.push_back(next);
-    }
+int main(int argc, char** argv) {
+  // initialize OpenGL, GLFW and ImGui
+  ImguiManager manager;
 
-    // 3. Ring of smaller spheres
-    const auto kCount = 12;
-    for (int i{}; i < kCount; i++) {
-      auto next = std::make_shared<prt::Sphere>();
+  // Add the ViewportWindow to the manager that will display the path-traced
+  // result stored in the image_buffer array.
+  manager.AddWindow(std::make_unique<ViewportWindow>());
 
-      const float radius = 3.f;
+  // Add the ControlWindow, which positions the camera
+  manager.AddWindow(std::make_unique<ControlWindow>());
+  manager.AddWindow(std::make_unique<LightingWindow>());
 
-      next->center.x = radius * std::cos((i * 30.f + 60.f) / 180.f * 3.1415f);
-      next->center.y = radius * std::sin((i * 30.f + 60.f) / 180.f * 3.1415f);
-      next->center.z = 0.f;
+  // the lifetime of the worker threads must end before all referenced variables
+  std::vector<std::jthread> workers;
 
-      next->radius = 0.5f;
+  // 1. Initialize the path tracer
+  const auto kImageSize = std::pow(2, s_exp);
+  kJobCount = std::pow(kImageSize / kJobSize, 2);
 
-      next->albedo.r = 0.35f;
-      next->albedo.g = 0.35f;
-      next->albedo.b = 0.35f;
+  activeScene = scenes.insert_or_assign("Default Scene"s, prt::defaultSceneBuilder()).first->second.get();
+  scenes.insert_or_assign("Example Scene"s, prt::exampleSceneBuilder());
+  scenes.insert_or_assign("Random Scene"s, prt::randomSceneBuilder());
+  scenes.insert_or_assign("Spiral Scene"s, prt::spiralSceneBuilder());
 
-      scene->spheres.push_back(next);
-    }
+  // create worker threads
+  const auto hc = std::thread::hardware_concurrency();
+  std::cout << "hardware concurrency: " << hc << std::endl;
 
-    // 4. Lights
-    for (auto&& [angle, color] : {
-             std::make_tuple(0.f, glm::vec3(1.0f, 0.0f, 0.0f)),
-             std::make_tuple(60.f, glm::vec3(1.0f, 1.0f, 0.0f)),
-             std::make_tuple(120.f, glm::vec3(0.0f, 1.0f, 0.0f)),
-             std::make_tuple(180.f, glm::vec3(0.0f, 1.0f, 1.0f)),
-             std::make_tuple(240.f, glm::vec3(0.0f, 0.0f, 1.0f)),
-             std::make_tuple(300.f, glm::vec3(1.0f, 0.0f, 1.0f)),
-         }) {
-      auto next = std::make_shared<prt::Light>();
-      next->center.x = 10.f * std::cos(angle / 180.f * std::numbers::pi_v<float>);
-      next->center.y = 10.f * std::sin(angle / 180.f * std::numbers::pi_v<float>);
-      next->center.z = -2.5f;
+  // use half but no less than 2 threads
+  const auto workerCount = std::max(2u, hc / 2);
 
-      next->color = glm::normalize(color);
+  std::vector<prt::JobDescription> jobs;
+  jobs.resize(kJobCount);
 
-      scene->lights.emplace_back(next);
-    }
+  // Synchronization
+  // https://en.cppreference.com/cpp/thread/condition_variable
+  std::condition_variable_any cv_any;
+  std::mutex cv_m;
 
-    scenes.insert_or_assign("Default Scene"s, scene);
-    activeScene = scene;
-  }
+  auto jobStatus = prt::JobStatus::kWaiting;
 
-  {
-    // 2. Spiral scene
-    auto scene = std::make_shared<prt::Scene>();
+  // job starting timestamp
+  std::chrono::steady_clock::time_point jobStartTs;
 
-    // 1. Large Base Spheres
-    scene->spheres.emplace_back(new prt::Sphere(glm::vec3(0.f, 0.f, 106.5f), 100.f));
-    scene->spheres.emplace_back(new prt::Sphere(glm::vec3(0.f, 0.f, -106.5f), 100.f));
-
-    // 2. Center small sphere
-    {
-      auto next = std::make_shared<prt::Sphere>();
-      next->center = glm::vec3{};
-      next->radius = 0.5f;
-      next->emissive = glm::vec3(1.f, 0.f, 0.f);
-
-      scene->spheres.emplace_back(next);
-    }
-
-    // // 3. Ring of smaller spheres
-    const auto kCount = 96;
-    for (int i{}; i < kCount; i++) {
-      glm::vec3 pos{};
-
-      const float radius = 3.f;
-      // const float radius = (48.f - std::abs((i - 48))) / 48.f * 6.f;
-
-      pos.x = radius * std::cos((i * 30.f + 60.f) / 180.f * 3.1415f);
-      pos.y = radius * std::sin((i * 30.f + 60.f) / 180.f * 3.1415f);
-      pos.z = (i - 48.f) / 6.f - 1.f;
-
-      scene->spheres.emplace_back(new prt::Sphere(pos, 0.5f));
-    }
-
-    // 4. Lights
-    for (auto&& [angle, height, color] : {
-             // high lights
-             std::make_tuple(0.f, -3.f, glm::vec3(1.0f, 0.0f, 0.0f)),
-             std::make_tuple(60.f, -3.f, glm::vec3(1.0f, 1.0f, 0.0f)),
-             std::make_tuple(120.f, -3.f, glm::vec3(0.0f, 1.0f, 0.0f)),
-             //  std::make_tuple(180.f, -3.f, glm::vec3(0.0f, 1.0f, 1.0f)),
-             //  std::make_tuple(240.f, -3.f, glm::vec3(0.0f, 0.0f, 1.0f)),
-             //  std::make_tuple(300.f, -3.f, glm::vec3(1.0f, 0.0f, 1.0f)),
-             // low spheres
-             //  std::make_tuple(0.f, 3.f, glm::vec3(1.0f, 0.0f, 0.0f)),
-             //  std::make_tuple(60.f, 3.f, glm::vec3(1.0f, 1.0f, 0.0f)),
-             //  std::make_tuple(120.f, 3.f, glm::vec3(0.0f, 1.0f, 0.0f)),
-             std::make_tuple(180.f, 3.f, glm::vec3(0.0f, 1.0f, 1.0f)),
-             std::make_tuple(240.f, 3.f, glm::vec3(0.0f, 0.0f, 1.0f)),
-             std::make_tuple(300.f, 3.f, glm::vec3(1.0f, 0.0f, 1.0f)),
-         }) {
-      auto next = std::make_shared<prt::Light>();
-      next->center.x = 10.f * std::cos(angle / 180.f * std::numbers::pi_v<float>);
-      next->center.y = 10.f * std::sin(angle / 180.f * std::numbers::pi_v<float>);
-      next->center.z = height;
-
-      next->color = glm::normalize(color);
-
-      scene->lights.emplace_back(next);
-    }
-
-    scenes.insert_or_assign("Spiral Scene"s, scene);
-  }
-
-  {
-    // 3. chaos scene
-    auto scene = std::make_shared<prt::Scene>();
-
-    // Center small sphere
-    {
-      auto next = std::make_shared<prt::Sphere>();
-      next->center = glm::vec3{};
-      next->radius = 0.5f;
-
-      scene->spheres.emplace_back(next);
-    }
-
-    // Ring of smaller spheres
-    const auto kCount = 32;
-    for (int i{}; i < kCount; i++) {
-      auto next = std::make_shared<prt::Sphere>();
-
-      const float radius = 8.f;
-      next->center.x = radius * prt::utils::randomUnit();
-      next->center.y = radius * prt::utils::randomUnit();
-      next->center.z = radius * prt::utils::randomUnit();
-      next->radius = std::abs(prt::utils::randomUnit()) * 1.f + 0.25f;
-
-      next->emissive.r = std::abs(prt::utils::randomUnit());
-      next->emissive.g = std::abs(prt::utils::randomUnit());
-      next->emissive.b = std::abs(prt::utils::randomUnit());
-
-      next->albedo.r = std::abs(prt::utils::randomUnit());
-      next->albedo.g = std::abs(prt::utils::randomUnit());
-      next->albedo.b = std::abs(prt::utils::randomUnit());
-
-      scene->spheres.emplace_back(next);
-    }
-
-    // 4. Lights
-    for (auto&& [angle, color] : {
-             std::make_tuple(0.f, glm::vec3(1.0f, 0.0f, 0.0f)),
-             std::make_tuple(120.f, glm::vec3(0.0f, 1.0f, 0.0f)),
-             std::make_tuple(300.f, glm::vec3(0.0f, 0.0f, 1.0f)),
-         }) {
-      auto next = std::make_shared<prt::Light>();
-      next->center.x = 10.f * std::cos(angle / 180.f * std::numbers::pi_v<float>);
-      next->center.y = 10.f * std::sin(angle / 180.f * std::numbers::pi_v<float>);
-
-      next->color = glm::normalize(color);
-
-      scene->lights.emplace_back(next);
-    }
-
-    scenes.insert_or_assign("Random Scene"s, scene);
-  }
-
-  {
-    // 3. example scene
-    auto scene = std::make_shared<prt::Scene>();
-
-    // 1. Large Base Spheres
-    scene->spheres.emplace_back(new prt::Sphere(glm::vec3(0.f, 0.f, 100.5f), 100.f));
-
-    {
-      // orange sphere
-      auto next = std::make_shared<prt::Sphere>();
-      next->center.x = 0.f;
-      next->center.y = 0.f;
-      next->center.z = -1.5f;
-
-      next->radius = 0.75f;
-
-      next->emissive = glm::vec3(1.f, 0.1f, 1.f);
-
-      next->albedo.r = 1.f;
-      next->albedo.g = 0.5f;
-      next->albedo.b = 0.5f;
-
-      scene->spheres.push_back(next);
-    }
-
-    {
-      // lights
-      for (auto&& [angle, color] : {
-               std::make_tuple(0.f, glm::vec3(1.0f, 1.0f, 1.0f)),
-               std::make_tuple(120.f, glm::vec3(1.0f, 1.0f, 1.0f)),
-               std::make_tuple(240.f, glm::vec3(1.0f, 1.0f, 1.0f)),
-           }) {
-        auto next = std::make_shared<prt::Light>();
-        next->center.x = 10.f * std::cos(angle / 180.f * std::numbers::pi_v<float>);
-        next->center.y = 10.f * std::sin(angle / 180.f * std::numbers::pi_v<float>);
-        next->center.z = -2.5f;
-
-        next->color = glm::normalize(color);
-
-        scene->lights.emplace_back(next);
-      }
-    }
-
-    scenes.insert_or_assign("Test Scene"s, scene);
-  }
-
-  // allocate the image buffer and clear it (set it to zero)
-  if (s_exp > 0) {
-    image_buffer.resize(pow(2, s_exp) * pow(2, s_exp) * 3);
+  std::barrier jobStartThreadBarrier(workerCount, [&cv_any, &cv_m, &jobStatus, &jobStartTs]() {
+    // reset the image buffer at this point
     std::fill(image_buffer.begin(), image_buffer.end(), 0);
-  }
-}
 
-namespace prt {
-// maximum number of bounces
-int depthLimit = 6;
-// number of samples, mainly for path tracers
-int sampleCount = 1;
-
-// consider skybox colors in output
-bool flagSimulateAmbientLight = true;
-// consider incident lights. period
-bool flagSimulateIncidentLights = true;
-// consider incident lights for diffuse reflection
-bool flagSimulateIncidentLightDiffuseReflection = true;
-// consider incident lights for specular reflection
-bool flagSimulateIncidentLightSpecularReflection = true;
-
-// consider material emissive colors in output
-bool flagSimulateEmissiveLight = true;
-// consider material albedo colors in output
-bool flagSimulateAlbedoLight = true;
-
-// perform reflections
-bool flagSimulateReflections = true;
-// perform the refraction calculations
-bool flagSimulateRefractions = false;
-
-// [debug] output normals as colors
-bool flagShowNormals = false;
-
-bool flagShowDepth = false;
-
-bool flagShowDotProduct = false;
-
-// eg. k_a
-float ambientLightMultiplier = 0.25f;
-// eg. k_e
-float emissiveLightMultiplier = 0.25f;
-// eg. k_d
-float diffuseReflectionMultiplier = 0.75f;
-// eg. k_s
-float specularReflectionMultiplier = 0.35f;
-// eg. k_r
-float reflectionMultiplier = 0.5f;
-// eg. k_t
-float refractionMultiplier = 0.5f;
-
-// eg. n
-float power = 100.f;
-
-glm::vec3 environmentColor = glm::vec3(0.1f, 0.1f, 0.1f);
-}  // namespace prt
-
-// Sample lights
-glm::vec3 LightRay(const std::shared_ptr<prt::Scene>& scene, const prt::Ray& r, std::shared_ptr<prt::Light>& light,
-                   int depth) noexcept {
-  if (depth < 0) {
-    return glm::vec3(0.f);
-  }
-
-  // check that the light is intersected by this ray and does not hit anything else
-  if (const auto res = scene->hit(r); !res) {
-    return light->color;
-  }
-
-  return glm::vec3(0.f);
-}
-
-// cast rays parallel rats from the camera
-// for each ray:
-//  for each sphere:
-//    test intersection
-//  find closest intersection
-
-//  for each light:
-//    for each sphere:
-//      test intersection for shadows
-
-// for each sphere:
-// find the closely intersection (by distance) to the eye point
-// compute the color at each intersection
-//
-// incident light (to eye point) at an intersected sphere Ci
-//  emission (if light source/glowing) Ce
-//  light that is directly illumination from incident light Cd
-//  light reflected from the sphere kr * Cr
-//  light transmitted from the obejct Kt * Ct
-//  kr and kt are material properties
-
-// recursive ray tracing
-// N objects, L lights, P rays
-glm::vec3 LaunchRay(const std::shared_ptr<prt::Scene>& scene, const prt::Ray& ray, int depth) noexcept {
-  glm::vec3 resultantLight{};
-  if (depth < 0) {
-    return resultantLight;
-  }
-
-  prt::HitResult hitResult;
-  if (hitResult = scene->hit(ray); !hitResult) {
-    if (prt::flagSimulateAmbientLight) {
-      // 1. Ambient Light
-      const auto a = 0.5f * (ray.direction.y + 1.0f);
-      const glm::vec3 ambientLight(glm::vec3(1.0f - a) + a * prt::environmentColor);
-      resultantLight = resultantLight + (prt::ambientLightMultiplier * ambientLight);
-    }
-    return resultantLight;
-  }
-
-  if (prt::flagShowNormals) {
-    return hitResult.surfaceNormal;
-  }
-
-  if (prt::flagShowDepth) {
-    return glm::vec3(hitResult.t) / 10.f;
-  }
-
-  if (prt::flagShowDotProduct) {
-    return glm::vec3(glm::dot(hitResult.surfaceNormal, ray.direction));
-  }
-
-  // // Emissive Light Ie
-  if (prt::flagSimulateEmissiveLight) {
-    resultantLight = resultantLight + prt::emissiveLightMultiplier * hitResult.sphere->emissive;
-  }
-
-  // Incident Light (from lights)
-  if (prt::flagSimulateIncidentLights) {
-    glm::vec3 incidentLight{};
-
-    for (auto&& light : scene->lights) {
-      prt::Ray lightRay;
-      lightRay.direction = glm::normalize(light->center - hitResult.point);
-      lightRay.origin = hitResult.point;
-
-      // outgoing ray to light L
-      const auto& L = lightRay.direction;
-      // surface normal
-      const auto& N = hitResult.surfaceNormal;
-      // incoming ray R
-      const auto& R = ray.direction;
-
-      // half vector
-      const auto H = glm::normalize(L - R);
-
-      // eg. I_i
-      const glm::vec3 lightColor = LightRay(scene, lightRay, light, depth - 1);
-
-      // eg. I_i (k_d * (L . N) + k_s * (V . R) ^ n)
-      glm::vec3 output{};
-      if (prt::flagSimulateIncidentLightDiffuseReflection) {
-        output = output + lightColor * prt::diffuseReflectionMultiplier * glm::dot(L, N);
-      }
-
-      if (prt::flagSimulateIncidentLightSpecularReflection) {
-        output = output +
-                 lightColor * prt::specularReflectionMultiplier * std::pow(std::max(0.f, glm::dot(H, N)), prt::power);
-      }
-
-      incidentLight = incidentLight + output;
+    {
+      std::lock_guard<std::mutex> lk(cv_m);
+      jobStatus = prt::JobStatus::kInProgress;
     }
 
-    resultantLight = resultantLight + (incidentLight * hitResult.sphere->albedo);
+    // reset the latch here
+    std::cout << "Jobs started" << std::endl;
+    jobStartTs = std::chrono::steady_clock::now();
+  });
+
+  std::barrier jobEndThreadBarrier(workerCount, [&cv_any, &cv_m, &jobStatus, &jobStartTs]() {
+    {
+      std::lock_guard<std::mutex> lk(cv_m);
+      jobStatus = prt::JobStatus::kWaiting;
+    }
+
+    const auto now = std::chrono::steady_clock::now();
+    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - jobStartTs);
+
+    std::cout << "Jobs ended: " << elapsed << std::endl;
+  });
+
+  for (int i{}; i < workerCount; i++) {
+    workers.emplace_back(
+        [&jobs, &jobStartThreadBarrier, &jobEndThreadBarrier, &cv_any, &cv_m, &jobStatus](
+            std::stop_token stoken, prt::Scene* const& activeScene, prt::SceneContext const& context,
+            const int kLastJobIndex) {
+          while (!stoken.stop_requested()) {
+            // wait for a job status changed or stop request
+            const bool success = [&cv_any, &cv_m, &stoken, &jobStatus]() {
+              std::unique_lock lk(cv_m);
+              return cv_any.wait(lk, stoken, [&jobStatus]() { return jobStatus == prt::JobStatus::kInProgress; });
+            }();
+
+            if (success) {
+              jobStartThreadBarrier.arrive_and_wait();
+            } else {
+              jobStartThreadBarrier.arrive_and_drop();
+              jobEndThreadBarrier.arrive_and_drop();
+              return;
+            }
+
+            // goal: process the queue of jobs (pixel rendering)
+            // iterate until we are above the max number of pixels
+            // read current value, increment by 1 atomically
+            auto jobIndex = jobId.fetch_add(1, std::memory_order::relaxed);
+
+            const auto kImageSize = std::pow(2, s_exp);
+            const auto dx = 1.0f / kImageSize;
+
+            while (std::cmp_less(jobIndex, kLastJobIndex)) {
+              auto& jd = jobs.at(jobIndex);
+
+              for (int yi = jd.y0; yi < jd.y1; yi++) {
+                for (int xi = jd.x0; xi < jd.x1; xi++) {
+                  const glm::vec3 position = camera.Position();
+                  const glm::vec3 direction = glm::normalize(camera.Ray(-0.5f + xi * dx, -0.5f + yi * dx));
+
+                  const prt::Ray ray(position, direction);
+
+                  glm::vec3 color = prt::LaunchRay(activeScene, &context, &ray, context.depthLimit - 1);
+
+                  auto output = prt::linearToSRGB8(color);
+
+                  // set the associated pixel color based on the ray direction
+                  const auto index = (yi * kImageSize * kNumChannels) + (xi * kNumChannels);
+
+                  image_buffer.at(index + 0) = output.r;
+                  image_buffer.at(index + 1) = output.g;
+                  image_buffer.at(index + 2) = output.b;
+                  image_buffer.at(index + 3) = 255;
+                }
+              }
+
+              jobIndex = jobId.fetch_add(1, std::memory_order::relaxed);
+            }
+
+            // wait for synchronization among the threads
+            jobEndThreadBarrier.arrive_and_wait();
+          }
+        },
+        std::cref(activeScene), std::cref(sceneContext), kJobCount);
   }
 
-  // 2. reflected light (requires recursion)
-  if (prt::flagSimulateReflections) {
-    prt::Ray reflected;
-    const auto& R = ray.direction;
-    const auto& N = hitResult.surfaceNormal;
+  image_buffer.resize(kImageSize * kImageSize * kNumChannels);
 
-    // Reflection equation: r = d - 2 * (d . n) * n
-    reflected.direction = glm::normalize(R - 2.f * (glm::dot(R, N)) * N);
+  prt::eventQueue.emplace(0);
 
-    reflected.origin = hitResult.point;
+  // enter the render loop
+  while (manager.Running()) {
+    // Render the ImGui interface (displaying the image_buffer)
+    manager.Render();
 
-    // eg. I_r
-    const glm::vec3 reflectionColor = LaunchRay(scene, reflected, depth - 1);
+    // 2. Update the image_buffer
+    if (!prt::eventQueue.empty()) {
+      [[maybe_unused]] auto event = prt::eventQueue.front();
+      prt::eventQueue.pop();
 
-    // k_r * I_r
-    const glm::vec3 output = prt::reflectionMultiplier * reflectionColor;
+      const auto kImageSize = std::pow(2, s_exp);
 
-    resultantLight = resultantLight + output;
-  }
+      for (int yi{}; yi < (kImageSize / kJobSize); yi++) {
+        for (int xi{}; xi < (kImageSize / kJobSize); xi++) {
+          prt::JobDescription description;
+          description.x0 = (xi + 0) * kJobSize;
+          description.x1 = (xi + 1) * kJobSize;
 
-  // // 3. transmited light (requires recursion, not considered yet)
-  if (prt::flagSimulateRefractions) {
-    prt::Ray refracted;
-    const auto& R = ray.direction;
-    const auto& N = hitResult.surfaceNormal;
+          description.y0 = (yi + 0) * kJobSize;
+          description.y1 = (yi + 1) * kJobSize;
 
-    // Reflection equation: r = d - 2 * (d . n) * n
-    // refracted.direction = glm::normalize(R - 2.f * (glm::dot(R, N)) * N);
-    refracted.direction = R;
-
-    refracted.origin = hitResult.point;
-
-    // eg. I_r
-    const glm::vec3 refractionColor = LaunchRay(scene, refracted, depth - 1);
-
-    // k_r * I_r
-    const glm::vec3 output = prt::refractionMultiplier * refractionColor;
-
-    resultantLight = resultantLight + output;
-  }
-
-  return resultantLight;
-}
-
-// Krzysztof Narkowicz ACES fit tone mapping
-// https://knarkowicz.wordpress.com/2016/01/06/aces-filmic-tone-mapping-curve/
-glm::vec3 toneMapACES(glm::vec3 v) {
-  const float a = 2.51f;
-  const float b = 0.03f;
-  const float c = 2.43f;
-  const float d = 0.59f;
-  const float e = 0.14f;
-
-  return glm::clamp((v * (a * v + b)) / (v * (c * v + d) + e), 0.0f, 1.0f);
-}
-
-glm::u8vec3 linearToSRGB8(glm::vec3 hdrColor) {
-  // 1. map high dynamic range values to [0, 1]
-  glm::vec3 ldrColor = toneMapACES(hdrColor);
-
-  // 2. Apply gamma correction (2.2 sRGB gamma)
-  ldrColor = glm::pow(ldrColor, glm::vec3(1.0f / 2.2f));
-
-  // 3. convert to u8vec3
-  return glm::u8vec3(glm::clamp(ldrColor, 0.0f, 1.0f) * 255.0f + 0.5f);
-}
-
-/**
- * This function is called every time the user interface is rendered. When
- * this function returns, the value of the image buffer will be displayed.
- * Make sure that it returns in a reasonable time so that you have some
- * visual feedback ever frame.
- */
-void UpdatePathTracer() {
-  auto scene = activeScene.lock();
-  if (!scene) {
-    return;
-  }
-
-  const int s = std::pow(2, s_exp);
-  const auto dx = 1.0f / s;
-
-  for (int yi{}; yi < s; yi++) {
-    for (int xi{}; xi < s; xi++) {
-      const glm::vec3 rayvec = glm::normalize(camera.Ray(-0.5f + xi * dx, -0.5f + yi * dx));
-
-      prt::Ray ray;
-
-      // repeat process of shooting rays from camera multiple times to compute the pixel color
-      glm::vec3 color{};
-      for (int sample{}; sample < prt::sampleCount; sample++) {
-        // calculate a ray(p0, v0)
-        ray.origin = camera.Position();
-        ray.direction = rayvec;
-
-        color = color + LaunchRay(scene, ray, prt::depthLimit - 1);
+          jobs.at((yi * kJobSize) + (xi)) = description;
+        }
       }
 
-      color /= (float)prt::sampleCount;
+      jobId.store(0, std::memory_order::relaxed);
 
-      auto output = linearToSRGB8(color);
-
-      // set the associated pixel color based on the ray direction
-      const auto index = (yi * s * 3) + (xi * 3);
-
-      image_buffer.at(index + 0) = output.r;
-      image_buffer.at(index + 1) = output.g;
-      image_buffer.at(index + 2) = output.b;
+      // begin worker threads
+      {
+        std::lock_guard<std::mutex> lk(cv_m);
+        jobStatus = prt::JobStatus::kInProgress;
+      }
+      cv_any.notify_all();
     }
   }
 }
