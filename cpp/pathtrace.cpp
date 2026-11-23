@@ -118,7 +118,7 @@ int main(int argc, char** argv) {
 
   // create worker threads
   const auto hc = std::thread::hardware_concurrency();
-  std::cout << "hardware concurrency: " << hc << std::endl;
+  std::cout << "std::thread::hardware_concurrency() = " << hc << std::endl;
 
   // use half but no less than 2 threads
   const auto workerCount = std::max(2u, hc / 2);
@@ -137,15 +137,7 @@ int main(int argc, char** argv) {
   std::chrono::steady_clock::time_point jobStartTs;
 
   std::barrier jobStartThreadBarrier(workerCount, [&cv_any, &cv_m, &jobStatus, &jobStartTs]() {
-    // reset the image buffer at this point
     std::fill(image_buffer.begin(), image_buffer.end(), 0);
-
-    {
-      std::lock_guard<std::mutex> lk(cv_m);
-      jobStatus = prt::JobStatus::kInProgress;
-    }
-
-    // reset the latch here
     std::cout << "Jobs started" << std::endl;
     jobStartTs = std::chrono::steady_clock::now();
   });
@@ -158,73 +150,86 @@ int main(int argc, char** argv) {
 
     const auto now = std::chrono::steady_clock::now();
     const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - jobStartTs);
-
     std::cout << "Jobs ended: " << elapsed << std::endl;
   });
 
-  for (int i{}; i < workerCount; i++) {
-    workers.emplace_back(
-        [&jobs, &jobStartThreadBarrier, &jobEndThreadBarrier, &cv_any, &cv_m, &jobStatus](
-            std::stop_token stoken, prt::Scene* const& activeScene, prt::SceneContext const& context,
-            const int kLastJobIndex) {
-          while (!stoken.stop_requested()) {
-            // wait for a job status changed or stop request
-            const bool success = [&cv_any, &cv_m, &stoken, &jobStatus]() {
-              std::unique_lock lk(cv_m);
-              return cv_any.wait(lk, stoken, [&jobStatus]() { return jobStatus == prt::JobStatus::kInProgress; });
-            }();
-
-            if (success) {
-              jobStartThreadBarrier.arrive_and_wait();
-            } else {
-              jobStartThreadBarrier.arrive_and_drop();
-              jobEndThreadBarrier.arrive_and_drop();
-              return;
-            }
-
-            // goal: process the queue of jobs (pixel rendering)
-            // iterate until we are above the max number of pixels
-            // read current value, increment by 1 atomically
-            auto jobIndex = jobId.fetch_add(1, std::memory_order::relaxed);
-
-            const auto kImageSize = std::pow(2, s_exp);
-            const auto dx = 1.0f / kImageSize;
-
-            while (std::cmp_less(jobIndex, kLastJobIndex)) {
-              auto& jd = jobs.at(jobIndex);
-
-              for (int yi = jd.y0; yi < jd.y1; yi++) {
-                for (int xi = jd.x0; xi < jd.x1; xi++) {
-                  const glm::vec3 position = camera.Position();
-                  const glm::vec3 direction = glm::normalize(camera.Ray(-0.5f + xi * dx, -0.5f + yi * dx));
-
-                  const prt::Ray ray(position, direction);
-
-                  glm::vec3 color = prt::LaunchRay(activeScene, &context, &ray, context.depthLimit - 1);
-
-                  auto output = prt::linearToSRGB8(color);
-
-                  // set the associated pixel color based on the ray direction
-                  const auto index = (yi * kImageSize * kNumChannels) + (xi * kNumChannels);
-
-                  image_buffer.at(index + 0) = output.r;
-                  image_buffer.at(index + 1) = output.g;
-                  image_buffer.at(index + 2) = output.b;
-                  image_buffer.at(index + 3) = 255;
-                }
-              }
-
-              jobIndex = jobId.fetch_add(1, std::memory_order::relaxed);
-            }
-
-            // wait for synchronization among the threads
-            jobEndThreadBarrier.arrive_and_wait();
-          }
-        },
-        std::cref(activeScene), std::cref(sceneContext), kJobCount);
-  }
-
   image_buffer.resize(kImageSize * kImageSize * kNumChannels);
+
+  switch (jobScheme) {
+    default:
+    case prt::JobAssignmentScheme::kDynamic: {
+      for (int i{}; i < workerCount; i++) {
+        workers.emplace_back(
+            [&jobs, &jobStartThreadBarrier, &jobEndThreadBarrier, &cv_any, &cv_m, &jobStatus](
+                std::stop_token stoken, prt::Scene* const& activeScene, prt::SceneContext const& context,
+                const int kLastJobIndex) {
+              while (!stoken.stop_requested()) {
+                // wait for a job status changed or stop request
+                const bool success = [&cv_any, &cv_m, &stoken, &jobStatus]() {
+                  std::unique_lock lk(cv_m);
+                  return cv_any.wait(lk, stoken, [&jobStatus]() { return jobStatus == prt::JobStatus::kInProgress; });
+                }();
+
+                if (success) {
+                  jobStartThreadBarrier.arrive_and_wait();
+                } else {
+                  jobStartThreadBarrier.arrive_and_drop();
+                  jobEndThreadBarrier.arrive_and_drop();
+                  return;
+                }
+
+                // goal: process the queue of jobs (pixel rendering)
+                // iterate until we are above the max number of pixels
+                // read current value, increment by 1 atomically
+                auto jobIndex = jobId.fetch_add(1, std::memory_order::relaxed);
+
+                const auto kImageSize = std::pow(2, s_exp);
+                const auto dx = 1.0f / kImageSize;
+
+                while (std::cmp_less(jobIndex, kLastJobIndex)) {
+                  auto& jd = jobs.at(jobIndex);
+
+                  for (int yi = jd.y0; yi < jd.y1; yi++) {
+                    for (int xi = jd.x0; xi < jd.x1; xi++) {
+                      const glm::vec3 position = camera.Position();
+                      const glm::vec3 direction = glm::normalize(camera.Ray(-0.5f + xi * dx, -0.5f + yi * dx));
+
+                      const prt::Ray ray(position, direction);
+
+                      glm::vec3 color = prt::LaunchRay(activeScene, &context, &ray, context.depthLimit - 1);
+
+                      auto output = prt::linearToSRGB8(color);
+
+                      // set the associated pixel color based on the ray direction
+                      const auto index = (yi * kImageSize * kNumChannels) + (xi * kNumChannels);
+
+                      image_buffer.at(index + 0) = output.r;
+                      image_buffer.at(index + 1) = output.g;
+                      image_buffer.at(index + 2) = output.b;
+                      image_buffer.at(index + 3) = 255;
+                    }
+                  }
+
+                  jobIndex = jobId.fetch_add(1, std::memory_order::relaxed);
+                }
+
+                // wait for synchronization among the threads
+                jobEndThreadBarrier.arrive_and_wait();
+              }
+            },
+            std::cref(activeScene), std::cref(sceneContext), kJobCount);
+      }
+      break;
+    }
+    case prt::JobAssignmentScheme::kMixed: {
+      
+      break;
+    }
+    case prt::JobAssignmentScheme::kStatic: {
+
+      break;
+    }
+  }
 
   prt::eventQueue.emplace(0);
 
