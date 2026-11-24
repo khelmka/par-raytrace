@@ -20,7 +20,7 @@ namespace prt {
  * @return true if the ray hits an object in the scene
  * @return false if the given ray hits the background of the scene
  */
-prt::HitStatus LaunchRay(const Scene* scene, const SceneContext* context, const Ray* ray, int depth) noexcept {
+prt::HitStatus TestRay(const Scene* scene, const SceneContext* context, const Ray* ray, int depth) noexcept {
   prt::HitResult hitResult;
   if (hitResult = scene->hit(ray); !hitResult) {
     return prt::HitStatus::kMiss;

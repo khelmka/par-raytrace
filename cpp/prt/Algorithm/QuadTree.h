@@ -36,6 +36,18 @@ struct QuadTree {
     }
   }
 
+  template <typename FN>
+  void for_each(FN&& fn) {
+    if (subdivided) {
+      nw->for_each<FN>(std::forward<FN>(fn));
+      ne->for_each<FN>(std::forward<FN>(fn));
+      sw->for_each<FN>(std::forward<FN>(fn));
+      se->for_each<FN>(std::forward<FN>(fn));
+    } else {
+      fn(bb);
+    }
+  }
+
   void subdivide(const prt::Image* const image) noexcept {
     const auto midx = (bb.bottomLeft.x + bb.topRight.x) / 2;
     const auto midy = (bb.bottomLeft.y + bb.topRight.y) / 2;
