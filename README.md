@@ -1,56 +1,46 @@
-# Parallel Algorithms Ray-Tracing Template
-This code provides the infrastructure for a ray-tracing algorithm that we
-will be developing as part of this class.
+# Parallel Algorithms: Ray-Tracing
 
-## First Steps (Important)
-After pulling this repository, the first thing you should do is make a copy
-of the ```pathtrace.cpp.template``` file and rename it to ```pathtrace.cpp```.
-For example (on Linux):
+## Building
+To build from source, run the following set of commands:
+```sh
+cd par-raytrace
+
+git submodule update --init
+
+mkdir build
+cmake --preset default
+cmake --build build
 ```
-cp cpp/pathtrace.cpp.template cpp/pathtrace.cpp
+
+To run the program with the default job assignment algorithm:
+```sh
+cd build
+./raytrace.exe
 ```
-After doing this, you should be able to build and execute the application.
 
-This will allow you to edit the ```pathtrace.cpp``` file as well as add
-additional files yourself. Any updates that I make to this template can easily
-be pulled using ```git pull``` without overwriting your changes.
+This program contains 3 multithreaded job assignment schemes: (see: [JobAssignmentScheme.h](cpp\prt\Job\JobAssignmentScheme.h))
 
-## Initial Template
-Once you are able to execute the template, you should see two ImGui windows:
-- The ViewportWindow (defined in ```viewport_window.h```) displays an image
-buffer directly to the screen. This image is updated every rendering pass
-so any changes you make to the buffer will immediately change the image that
-is displayed.
-- The ControlWindow (defined in ```control_window.h```) provides a series of
-controls that you can use to manipulate the camera and change the image
-resolution.
+## Dynamic Job Assignment Scheme
+* Dynamic: (default) contains a large array of job desciptions with tasks that describe a cache-line aligned region of pixels for each worker thread fill in with a raytrace result. The worker threads continuously pull from this array until all pending tasks are completed. Threads are only destroyed at program termination so that the overhead of requesting threads from the OS is avoided. This strategy is also employed in the following two schemes.
+- The dynamic algorithm can be accessed via
+```sh
+./raytrace.exe --dynamic
+```
 
-There are two functions in ```pathtrace.cpp``` that you will have to modify:
-- ```InitializePathTracer()``` is called any time the image resolution is
-changed. All this function does right now is re-allocate the buffer and set
-all of its values to zero (producing a black image).
-- ```UpdatePathTracer()``` is called every render cycle. This
-function currently retrieves a vector for each pixel describing a ray direction
-and assigns a color to the image buffer associated with the coordinates of
-that vector. You can observe this by moving the ```theta``` and ```phi```
-controls, which will move the camera in spherical coordinates around the
-origin. For example, setting the ```phi``` value to zero will point the camera
-so that it is looking directly down the ```z``` axis. Most of the pixels in
-the screen should therefore be blue (since most rays are going in the ```z```
-direction).
+## Static Job Assignment Scheme
+* Static: the image region is divided into relatively equal square or rectangular regions based on the number of worker threads. The number of availale worker threads is derived from the `std::thread::hardware_concurrency` variable at runtime. Using this number of worker threads, the image region is evenly divided such that each worker thread is given an appropximately equal amount of work, though this may vary depending on how many ray-traceable objects are within each region.
 
-## Phase 1: Build a Path Tracer
-The first step of this class project is to implement a basic path tracer.
-Feel free to add any additional source files you want to this repository,
-but don't add any additional external libraries. I want to provide you with
-as much flexibility as possible in your implementation so that you can use
-programming techniques that you are comfortable with. For example, you can
-stick with traditional C or use object-oriented C++.
+- The mixed algorithm can be accessed via
+```sh
+./raytrace.exe --mixed
+```
 
-### Requirements
-There are a few things that we'll need your path tracer to accomplish:
-- [ ] You should be able to render a scene with multiple *spheres* defined
-by a position $p$ and a radius $r$. You can hard-code them or load them from
-some sort of simple text file.
-- [ ] The spheres will need some material properties including
-```reflectivity```, 
+## Mixed Job Assignment Scheme
+* Mixed: this schema employs a multipasspass. In the first pass, a hit buffer is constucted to that maps each pixel and its associated raycast to a boolean of whether that ray intersects any object in the scene. Using this hit buffer, a quadtree algorithm divides the space into smaller region such that no more than 256or rays with collisions are contained within that region. This is the task queue, which is then ordered by the number of colliding rays in that region. The result is that threads will first render the regions with the most collidable objects. In the second pass, an approach similar to the dynamic rendering scheme is used to pull tasks from this ordered, priority tasks queue to render the full image.
+- The static algorithm can be accessed via
+```sh
+./raytrace.exe --static
+```
+
+## Visualization
+To best visualize each of these algorithms in action, I would first recommended to enable refraction, (which is significantly slower than standard reflection), bump the maximum depth value up a few, and switch to a complicated scenes from the scenes list (eg. Spiral Scene).
