@@ -28,9 +28,7 @@ extern size_t s_exp;
 extern std::map<std::string, std::shared_ptr<prt::Scene>> scenes;
 extern prt::Scene* activeScene;
 
-namespace prt {
 extern std::queue<int> eventQueue;
-}
 
 /**
  * Displays the contents of image_buffer as an image. The buffer is uploaded to
@@ -114,7 +112,7 @@ class ViewportWindow : public ImguiWindow {
         if (ImGui::IsItemHovered()) {
           if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
             ::activeScene = scene.get();
-            prt::eventQueue.emplace(0);
+            eventQueue.emplace(0);
           }
         }
       }

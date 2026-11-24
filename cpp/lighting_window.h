@@ -29,9 +29,7 @@ extern tira::graphics::Camera camera;
 
 extern prt::SceneContext sceneContext;
 
-namespace prt {
 extern std::queue<int> eventQueue;
-}
 
 /**
  * @brief Provides ImGui widgets that place the camera on a sphere centered at
@@ -86,7 +84,7 @@ class LightingWindow : public ImguiWindow {
     changed += ImGui::Checkbox("Debug Show Incoming Ray dot Surface Normal?", &sceneContext.flagShowDotProduct);
 
     if (changed) {
-      prt::eventQueue.emplace(0);
+      eventQueue.emplace(0);
     }
 
     ImGui::End();
