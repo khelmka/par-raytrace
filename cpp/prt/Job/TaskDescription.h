@@ -1,7 +1,7 @@
 #pragma once
 
 namespace prt {
-struct JobDescription {
+struct TaskDescription {
   int x0, x1;
   int y0, y1;
 };

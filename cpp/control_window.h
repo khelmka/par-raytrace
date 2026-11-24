@@ -22,9 +22,7 @@ void InitializePathTracer();
 // The camera used by the path tracer, defined in pathtrace.cpp
 extern tira::graphics::Camera camera;
 
-namespace prt {
 extern std::queue<int> eventQueue;
-}
 
 /**
  * @brief Provides ImGui widgets that place the camera on a sphere centered at
@@ -99,7 +97,7 @@ public:
     changed |= ImGui::SliderFloat("fov", &fov_, 0.0f, pi / 2.0f);
 
     if (changed) {
-      prt::eventQueue.emplace(0);
+      eventQueue.emplace(0);
       UpdateCamera();
     }
 

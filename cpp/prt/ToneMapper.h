@@ -5,6 +5,7 @@
 #include <glm/vec3.hpp>
 
 namespace prt {
+namespace utils {
 // Krzysztof Narkowicz ACES fit tone mapping
 // https://knarkowicz.wordpress.com/2016/01/06/aces-filmic-tone-mapping-curve/
 glm::vec3 toneMapACES(glm::vec3 v) {
@@ -33,4 +34,5 @@ glm::u8vec3 linearToSRGB8(glm::vec3 hdrColor) {
   // 3. convert to u8vec3
   return glm::u8vec3(glm::clamp(ldrColor, 0.0f, 1.0f) * 255.0f + 0.5f);
 }
+}  // namespace utils
 }  // namespace prt

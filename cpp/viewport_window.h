@@ -1,7 +1,7 @@
 #pragma once
 
 /**
- * @file Displays the path-traced image stored in image_buffer
+ * @file Displays the path-traced image stored in image.pixels
  */
 
 // C++ standard libraries
@@ -18,22 +18,20 @@
 
 // Project includes
 #include "imgui_window.h"
+#include "prt/Image.h"
 #include "prt/Scene/Scene.h"
 
 // The image buffer (interleaved 8-bit RGB) and its size, defined in display.cpp
-extern std::vector<unsigned char> image_buffer;
-extern size_t s_exp;
+extern prt::Image image;
 
 // maps a scene name to a scene object
 extern std::map<std::string, std::shared_ptr<prt::Scene>> scenes;
 extern prt::Scene* activeScene;
 
-namespace prt {
 extern std::queue<int> eventQueue;
-}
 
 /**
- * Displays the contents of image_buffer as an image. The buffer is uploaded to
+ * Displays the contents of image.pixels as an image. The buffer is uploaded to
  * an OpenGL texture every frame, so changes made by the path tracer show up as
  * soon as the next frame is drawn.
  */
@@ -45,7 +43,7 @@ class ViewportWindow : public ImguiWindow {
   size_t tex_sx_ = 0;
   size_t tex_sy_ = 0;
 
-  // Copies image_buffer into the texture, (re)allocating it if the size changed
+  // Copies image.pixels into the texture, (re)allocating it if the size changed
   void UploadTexture() {
     if (texture_ == 0) {
       glGenTextures(1, &texture_);
@@ -61,16 +59,14 @@ class ViewportWindow : public ImguiWindow {
     // RGB rows are not guaranteed to be aligned to 4 bytes
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 
-    size_t sx = std::pow(2, s_exp);
-    size_t sy = sx;
-    if (sx != tex_sx_ || sy != tex_sy_) {
-      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, static_cast<GLsizei>(sx), static_cast<GLsizei>(sy), 0, GL_RGBA,
-                   GL_UNSIGNED_BYTE, image_buffer.data());
-      tex_sx_ = sx;
-      tex_sy_ = sy;
+    if (image.size.x != tex_sx_ || image.size.y != tex_sy_) {
+      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, static_cast<GLsizei>(image.size.x), static_cast<GLsizei>(image.size.y),
+                   0, GL_RGBA, GL_UNSIGNED_BYTE, image.pixels.data());
+      tex_sx_ = image.size.x;
+      tex_sy_ = image.size.y;
     } else {
-      glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, static_cast<GLsizei>(sx), static_cast<GLsizei>(sy), GL_RGBA,
-                      GL_UNSIGNED_BYTE, image_buffer.data());
+      glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, static_cast<GLsizei>(image.size.x), static_cast<GLsizei>(image.size.y),
+                      GL_RGBA, GL_UNSIGNED_BYTE, image.pixels.data());
     }
   }
 
@@ -87,10 +83,7 @@ class ViewportWindow : public ImguiWindow {
   void Render() override {
     ImGui::Begin("Viewport");
 
-    size_t sx = std::pow(2, s_exp);
-    size_t sy = sx;
-
-    if (sx == 0 || sy == 0 || image_buffer.size() < sx * sy * 4) {
+    if (image.size.x == 0 || image.size.y == 0 || image.pixels.size() < image.size.x * image.size.y * 4) {
       ImGui::TextUnformatted("No image");
       ImGui::End();
       return;
@@ -114,7 +107,7 @@ class ViewportWindow : public ImguiWindow {
         if (ImGui::IsItemHovered()) {
           if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
             ::activeScene = scene.get();
-            prt::eventQueue.emplace(0);
+            eventQueue.emplace(0);
           }
         }
       }
@@ -124,11 +117,11 @@ class ViewportWindow : public ImguiWindow {
 
     // scale the image to fit the window while preserving its aspect ratio
     ImVec2 avail = ImGui::GetContentRegionAvail();
-    float scale = std::min(avail.x / static_cast<float>(sx), avail.y / static_cast<float>(sy));
+    float scale = std::min(avail.x / static_cast<float>(image.size.x), avail.y / static_cast<float>(image.size.y));
     if (scale <= 0.0f) scale = 1.0f;
 
     ImGui::Image((ImTextureID)(intptr_t)texture_,
-                 ImVec2(static_cast<float>(sx) * scale, static_cast<float>(sy) * scale));
+                 ImVec2(static_cast<float>(image.size.x) * scale, static_cast<float>(image.size.y) * scale));
 
     ImGui::End();
   }

@@ -1,0 +1,170 @@
+#pragma once
+
+// Standard library includes
+#include <algorithm>
+#include <atomic>
+#include <barrier>
+#include <chrono>
+#include <cmath>
+#include <condition_variable>
+#include <iostream>
+#include <map>
+#include <memory>
+#include <queue>
+#include <random>
+#include <span>
+#include <thread>
+#include <vector>
+
+// External Library includes
+#include <tira/graphics/camera.h>
+
+// Project includes
+#include "prt/Algorithm/LaunchRay.h"
+#include "prt/Application/Application.h"
+#include "prt/Job/JobDescription.h"
+#include "prt/Job/JobStatus.h"
+#include "prt/Job/Utils.h"
+#include "prt/Scene/Builder/DefaultSceneBuilder.h"
+#include "prt/Scene/Builder/ExampleSceneBuilder.h"
+#include "prt/Scene/Builder/RandomSceneBuilder.h"
+#include "prt/Scene/Builder/SpiralSceneBuilder.h"
+#include "prt/ToneMapper.h"
+
+namespace prt {
+class StaticApplication final : public Application {
+ public:
+  StaticApplication() noexcept {};
+  virtual ~StaticApplication() noexcept override {};
+
+ public:
+  virtual void run(ImguiManager* const manager) noexcept override {
+    // the lifetime of the worker threads must end before all referenced variables
+    std::vector<std::jthread> workers;
+
+    // 1. Initialize the path tracer
+    int kJobCount = std::pow(image.size.x / data::kJobSize, 2);
+
+    activeScene = scenes.insert_or_assign("Default Scene"s, prt::defaultSceneBuilder()).first->second.get();
+    scenes.insert_or_assign("Example Scene"s, prt::exampleSceneBuilder());
+    scenes.insert_or_assign("Random Scene"s, prt::randomSceneBuilder());
+    scenes.insert_or_assign("Spiral Scene"s, prt::spiralSceneBuilder());
+
+    // create worker threads
+    const auto hc = std::thread::hardware_concurrency();
+    std::cout << "std::thread::hardware_concurrency() = " << hc << std::endl;
+
+    // use half but no less than 2 threads
+    const auto workerCount = std::max(2u, hc / 2);
+
+    prt::JobDescription jobDescription;
+
+    // Synchronization
+    // https://en.cppreference.com/cpp/thread/condition_variable
+    std::condition_variable_any cv_any;
+    std::mutex cv_m;
+
+    auto jobStatus = prt::JobStatus::kWaiting;
+
+    // job starting timestamp
+    std::chrono::steady_clock::time_point jobStartTs;
+
+    std::barrier jobBeginThreadBarrier(workerCount, [&cv_any, &cv_m, &jobStatus, &jobStartTs]() {
+      std::fill(image.pixels.begin(), image.pixels.end(), 0);
+      sharedTaskIndex.store(0, std::memory_order::relaxed);
+
+      std::cout << "Jobs started" << std::endl;
+      jobStartTs = std::chrono::steady_clock::now();
+    });
+
+    std::barrier jobIdleThreadBarrier(workerCount, [&cv_any, &cv_m, &jobStatus, &jobStartTs]() {
+      {
+        std::lock_guard<std::mutex> lk(cv_m);
+        jobStatus = prt::JobStatus::kWaiting;
+      }
+
+      const auto now = std::chrono::steady_clock::now();
+      const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - jobStartTs);
+      std::cout << "Jobs ended: " << elapsed << std::endl;
+    });
+
+    image.pixels.resize((image.size.x * image.size.x) * data::kChannelCount);
+
+    for (int i{}; i < workerCount; i++) {
+      workers.emplace_back(
+          [&jobDescription, &jobBeginThreadBarrier, &jobIdleThreadBarrier, &cv_any, &cv_m, &jobStatus](
+              std::stop_token stoken, prt::Scene* const& activeScene, prt::SceneContext const& context,
+              const int taskIndex) {
+            while (!stoken.stop_requested()) {
+              // wait for a job status changed or stop request
+              const bool success = [&cv_any, &cv_m, &stoken, &jobStatus]() {
+                std::unique_lock lk(cv_m);
+                return cv_any.wait(lk, stoken, [&jobStatus]() { return jobStatus == prt::JobStatus::kInProgress; });
+              }();
+
+              if (success) {
+                jobBeginThreadBarrier.arrive_and_wait();
+              } else {
+                jobBeginThreadBarrier.arrive_and_drop();
+                jobIdleThreadBarrier.arrive_and_drop();
+                return;
+              }
+
+              const auto dx = 1.0f / image.size.x;
+
+              auto& task = jobDescription.tasks.at(taskIndex);
+
+              for (int yi = task.y0; yi < task.y1; yi++) {
+                for (int xi = task.x0; xi < task.x1; xi++) {
+                  const glm::vec3 position = camera.Position();
+                  const glm::vec3 direction = glm::normalize(camera.Ray(-0.5f + xi * dx, -0.5f + yi * dx));
+
+                  const prt::Ray ray(position, direction);
+
+                  glm::vec3 color = prt::LaunchRay(activeScene, &context, &ray, context.depthLimit - 1);
+
+                  auto output = prt::utils::linearToSRGB8(color);
+
+                  // set the associated pixel color based on the ray direction
+                  const auto index = (yi * image.size.x * data::kChannelCount) + (xi * data::kChannelCount);
+
+                  image.pixels.at(index + 0) = output.r;
+                  image.pixels.at(index + 1) = output.g;
+                  image.pixels.at(index + 2) = output.b;
+                  image.pixels.at(index + 3) = 255;
+                }
+              }
+
+              // wait for synchronization among the threads
+              jobIdleThreadBarrier.arrive_and_wait();
+            }
+          },
+          std::cref(activeScene), std::cref(sceneContext), i);
+    }
+
+    eventQueue.emplace(0);
+
+    // enter the render loop
+    while (manager->Running()) {
+      // Render the ImGui interface (displaying the image.pixels)
+      manager->Render();
+
+      // 2. Update the image.pixels
+      if (!eventQueue.empty()) {
+        [[maybe_unused]] auto event = eventQueue.front();
+        eventQueue.pop();
+
+        jobDescription = prt::utils::getJobDescription(image.size.x, workerCount);
+
+        // begin worker threads
+        {
+          std::lock_guard<std::mutex> lk(cv_m);
+          jobStatus = prt::JobStatus::kInProgress;
+        }
+
+        cv_any.notify_all();
+      }
+    }
+  }
+};
+}  // namespace prt

@@ -29,9 +29,7 @@ extern tira::graphics::Camera camera;
 
 extern prt::SceneContext sceneContext;
 
-namespace prt {
 extern std::queue<int> eventQueue;
-}
 
 /**
  * @brief Provides ImGui widgets that place the camera on a sphere centered at
@@ -81,12 +79,14 @@ class LightingWindow : public ImguiWindow {
     changed += ImGui::SliderFloat("Refraction Light Multiplier", &sceneContext.refractionMultiplier, 0.f, 1.f);
 
     ImGui::SeparatorText("Debugging");
+    changed += ImGui::Checkbox("Debug Show Hits?", &sceneContext.flagShowHitTest);
+    changed += ImGui::Checkbox("Debug Show Task Index?", &sceneContext.flagShowTaskIndex);
     changed += ImGui::Checkbox("Debug Show Normals?", &sceneContext.flagShowNormals);
     changed += ImGui::Checkbox("Debug Show Depth?", &sceneContext.flagShowDepth);
     changed += ImGui::Checkbox("Debug Show Incoming Ray dot Surface Normal?", &sceneContext.flagShowDotProduct);
 
     if (changed) {
-      prt::eventQueue.emplace(0);
+      eventQueue.emplace(0);
     }
 
     ImGui::End();
