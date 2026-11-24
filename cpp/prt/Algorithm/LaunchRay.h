@@ -45,18 +45,26 @@ glm::vec3 LaunchRay(const Scene* scene, const SceneContext* context, const Ray* 
       const glm::vec3 ambientLight(glm::vec3(1.0f - a) + a * context->environmentColor);
       resultantLight = resultantLight + (context->ambientLightMultiplier * ambientLight);
     }
+
+    if (context->flagShowHitTest) [[unlikely]] {
+      return glm::vec3(0.f);
+    }
     return resultantLight;
   }
 
-  if (context->flagShowNormals) {
+  if (context->flagShowHitTest) [[unlikely]] {
+    return glm::vec3(1.f);
+  }
+
+  if (context->flagShowNormals) [[unlikely]] {
     return hitResult.surfaceNormal;
   }
 
-  if (context->flagShowDepth) {
+  if (context->flagShowDepth) [[unlikely]] {
     return glm::vec3(hitResult.t) / 10.f;
   }
 
-  if (context->flagShowDotProduct) {
+  if (context->flagShowDotProduct) [[unlikely]] {
     return glm::vec3(glm::dot(hitResult.surfaceNormal, ray->direction));
   }
 

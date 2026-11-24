@@ -47,12 +47,12 @@
 #include "prt/Utils.h"
 #include "viewport_window.h"
 
+#include "prt/Image.h"
+
 using namespace std::literals::string_literals;
 using namespace std::literals::string_view_literals;
 
-extern std::vector<unsigned char> image_buffer;
-extern std::vector<unsigned char> hit_buffer;
-extern size_t s_exp;
+prt::Image image(8);
 
 tira::graphics::Camera camera;
 
@@ -63,10 +63,6 @@ std::atomic_int sharedTaskIndex;
 
 prt::Scene* activeScene;
 prt::SceneContext sceneContext;
-
-std::vector<unsigned char> image_buffer;
-std::vector<unsigned char> hit_buffer;
-size_t s_exp = 8;
 
 std::queue<int> eventQueue;
 
@@ -101,7 +97,7 @@ int main(int argc, char** argv) {
   ImguiManager manager;
 
   // Add the ViewportWindow to the manager that will display the path-traced
-  // result stored in the image_buffer array.
+  // result stored in the image.pixels array.
   manager.AddWindow(std::make_unique<ViewportWindow>());
 
   // Add the ControlWindow, which positions the camera

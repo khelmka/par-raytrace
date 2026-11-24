@@ -43,8 +43,7 @@ class StaticApplication final : public Application {
     std::vector<std::jthread> workers;
 
     // 1. Initialize the path tracer
-    const auto kImageSize = std::pow(2, s_exp);
-    int kJobCount = std::pow(kImageSize / data::kJobSize, 2);
+    int kJobCount = std::pow(image.size.x / data::kJobSize, 2);
 
     activeScene = scenes.insert_or_assign("Default Scene"s, prt::defaultSceneBuilder()).first->second.get();
     scenes.insert_or_assign("Example Scene"s, prt::exampleSceneBuilder());
@@ -71,7 +70,7 @@ class StaticApplication final : public Application {
     std::chrono::steady_clock::time_point jobStartTs;
 
     std::barrier jobBeginThreadBarrier(workerCount, [&cv_any, &cv_m, &jobStatus, &jobStartTs]() {
-      std::fill(image_buffer.begin(), image_buffer.end(), 0);
+      std::fill(image.pixels.begin(), image.pixels.end(), 0);
       sharedTaskIndex.store(0, std::memory_order::relaxed);
 
       std::cout << "Jobs started" << std::endl;
@@ -89,7 +88,7 @@ class StaticApplication final : public Application {
       std::cout << "Jobs ended: " << elapsed << std::endl;
     });
 
-    image_buffer.resize(kImageSize * kImageSize * data::kChannelCount);
+    image.pixels.resize((image.size.x * image.size.x) * data::kChannelCount);
 
     for (int i{}; i < workerCount; i++) {
       workers.emplace_back(
@@ -111,8 +110,7 @@ class StaticApplication final : public Application {
                 return;
               }
 
-              const auto kImageSize = std::pow(2, s_exp);
-              const auto dx = 1.0f / kImageSize;
+              const auto dx = 1.0f / image.size.x;
 
               auto& task = jobDescription.tasks.at(taskIndex);
 
@@ -128,12 +126,12 @@ class StaticApplication final : public Application {
                   auto output = prt::utils::linearToSRGB8(color);
 
                   // set the associated pixel color based on the ray direction
-                  const auto index = (yi * kImageSize * data::kChannelCount) + (xi * data::kChannelCount);
+                  const auto index = (yi * image.size.x * data::kChannelCount) + (xi * data::kChannelCount);
 
-                  image_buffer.at(index + 0) = output.r;
-                  image_buffer.at(index + 1) = output.g;
-                  image_buffer.at(index + 2) = output.b;
-                  image_buffer.at(index + 3) = 255;
+                  image.pixels.at(index + 0) = output.r;
+                  image.pixels.at(index + 1) = output.g;
+                  image.pixels.at(index + 2) = output.b;
+                  image.pixels.at(index + 3) = 255;
                 }
               }
 
@@ -148,15 +146,15 @@ class StaticApplication final : public Application {
 
     // enter the render loop
     while (manager->Running()) {
-      // Render the ImGui interface (displaying the image_buffer)
+      // Render the ImGui interface (displaying the image.pixels)
       manager->Render();
 
-      // 2. Update the image_buffer
+      // 2. Update the image.pixels
       if (!eventQueue.empty()) {
         [[maybe_unused]] auto event = eventQueue.front();
         eventQueue.pop();
 
-        jobDescription = prt::utils::getJobDescription(kImageSize, workerCount);
+        jobDescription = prt::utils::getJobDescription(image.size.x, workerCount);
 
         // begin worker threads
         {

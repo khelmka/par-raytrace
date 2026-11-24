@@ -79,6 +79,7 @@ class LightingWindow : public ImguiWindow {
     changed += ImGui::SliderFloat("Refraction Light Multiplier", &sceneContext.refractionMultiplier, 0.f, 1.f);
 
     ImGui::SeparatorText("Debugging");
+    changed += ImGui::Checkbox("Debug Show Hits?", &sceneContext.flagShowHitTest);
     changed += ImGui::Checkbox("Debug Show Normals?", &sceneContext.flagShowNormals);
     changed += ImGui::Checkbox("Debug Show Depth?", &sceneContext.flagShowDepth);
     changed += ImGui::Checkbox("Debug Show Incoming Ray dot Surface Normal?", &sceneContext.flagShowDotProduct);

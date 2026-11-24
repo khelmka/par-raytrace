@@ -26,6 +26,9 @@ struct SceneContext {
   // perform the refraction calculations
   bool flagSimulateRefractions = false;
 
+  // [debug] show hit test
+  bool flagShowHitTest = false;
+
   // [debug] output normals as colors
   bool flagShowNormals = false;
 
