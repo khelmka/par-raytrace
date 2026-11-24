@@ -74,11 +74,6 @@ class MixedApplication final : public Application {
 
     // 1. first pass: create hit status buffer and create task quadtree
     std::barrier hitscanJobBeginThreadBarrier(workerCount, [&cv_any, &cv_m, &jobStatus, &jobStartTs]() {
-      {
-        std::lock_guard<std::mutex> lk(cv_m);
-        jobStatus = prt::JobStatus::kWaiting;
-      }
-
       std::fill(image.hits.begin(), image.hits.end(), prt::HitStatus::kMiss);
 
       std::cout << "Jobs started" << std::endl;
@@ -86,19 +81,14 @@ class MixedApplication final : public Application {
     });
 
     std::barrier intermediateThreadBarrier(workerCount, [&cv_any, &cv_m, &jobStatus, &jobStartTs, &jobDescription]() {
-      std::fill(image.pixels.begin(), image.pixels.end(), 0);
-
       // at this point we have the image.hits buffer
       // create a quadtree using this thingy
       auto quadtree = std::make_unique<prt::QuadTree>(prt::BoundingBox(glm::ivec2(0), image.size), &image);
 
-      jobDescription.tasks.clear();
-      sharedTaskIndex.store(0, std::memory_order::relaxed);
-
       // create a list of jobs according to the quadtree (assuming each cell in the quadtree has no more than 256 pixels
-      // to render)
-
-      quadtree->for_each([&jobDescription](prt::BoundingBox& bb) {
+      // to render); a multimap will keep the values ordered according to std::greater<int>
+      std::multimap<int, prt::TaskDescription, std::greater<int>> tasks;
+      quadtree->for_each([&tasks](prt::BoundingBox& bb, int count) {
         prt::TaskDescription taskDescription;
 
         taskDescription.x0 = bb.bottomLeft.x;
@@ -107,8 +97,18 @@ class MixedApplication final : public Application {
         taskDescription.y0 = bb.bottomLeft.y;
         taskDescription.y1 = bb.topRight.y;
 
-        jobDescription.tasks.push_back(taskDescription);
+        tasks.emplace(count, taskDescription);
       });
+
+      jobDescription.tasks.clear();
+
+      // these are sorted according to std::greater. ie. the quadrants with the most hits will be rendered first
+      for (const auto& [count, task] : tasks) {
+        jobDescription.tasks.push_back(task);
+      }
+
+      sharedTaskIndex.store(0, std::memory_order::relaxed);
+      std::fill(image.pixels.begin(), image.pixels.end(), 0);
 
       std::cout << "jobDescription.tasks.size() = " << jobDescription.tasks.size() << std::endl;
 
@@ -194,9 +194,16 @@ class MixedApplication final : public Application {
 
                     const prt::Ray ray(position, direction);
 
-                    glm::vec3 color = prt::LaunchRay(activeScene, &context, &ray, context.depthLimit - 1);
-
-                    auto output = prt::utils::linearToSRGB8(color);
+                    glm::u8vec3 output;
+                    if (context.flagShowTaskIndex) {
+                      const auto hex = (taskIndex * 65535 / jobDescription.tasks.size());
+                      output.r = ((hex >> 0x00) & 0xff);
+                      output.g = ((hex >> 0x08) & 0xff);
+                      output.b = ((hex >> 0x10) & 0xff);
+                    } else {
+                      const glm::vec3 color = prt::LaunchRay(activeScene, &context, &ray, context.depthLimit - 1);
+                      output = prt::utils::linearToSRGB8(color);
+                    }
 
                     // set the associated pixel color based on the ray direction
                     const auto index = (yi * image.size.x * data::kChannelCount) + (xi * data::kChannelCount);

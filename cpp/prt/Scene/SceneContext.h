@@ -26,6 +26,9 @@ struct SceneContext {
   // perform the refraction calculations
   bool flagSimulateRefractions = false;
 
+  // [debug] show task index
+  bool flagShowTaskIndex = false;
+
   // [debug] show hit test
   bool flagShowHitTest = false;
 

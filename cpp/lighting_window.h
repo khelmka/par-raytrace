@@ -80,6 +80,7 @@ class LightingWindow : public ImguiWindow {
 
     ImGui::SeparatorText("Debugging");
     changed += ImGui::Checkbox("Debug Show Hits?", &sceneContext.flagShowHitTest);
+    changed += ImGui::Checkbox("Debug Show Task Index?", &sceneContext.flagShowTaskIndex);
     changed += ImGui::Checkbox("Debug Show Normals?", &sceneContext.flagShowNormals);
     changed += ImGui::Checkbox("Debug Show Depth?", &sceneContext.flagShowDepth);
     changed += ImGui::Checkbox("Debug Show Incoming Ray dot Surface Normal?", &sceneContext.flagShowDotProduct);
