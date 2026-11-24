@@ -73,14 +73,10 @@ class MixedApplication final : public Application {
     std::chrono::steady_clock::time_point jobStartTs;
 
     // 1. first pass: create hit status buffer and create task quadtree
-    std::barrier hitscanJobBeginThreadBarrier(workerCount, [&cv_any, &cv_m, &jobStatus, &jobStartTs]() {
-      std::fill(image.hits.begin(), image.hits.end(), prt::HitStatus::kMiss);
-
+    std::barrier jobBeginThreadBarrier(workerCount, [&cv_any, &cv_m, &jobStatus, &jobStartTs, &jobDescription]() {
       std::cout << "Jobs started" << std::endl;
       jobStartTs = std::chrono::steady_clock::now();
-    });
 
-    std::barrier intermediateThreadBarrier(workerCount, [&cv_any, &cv_m, &jobStatus, &jobStartTs, &jobDescription]() {
       // at this point we have the image.hits buffer
       // create a quadtree using this thingy
       auto quadtree = std::make_unique<prt::QuadTree>(prt::BoundingBox(glm::ivec2(0), image.size), &image);
@@ -108,18 +104,13 @@ class MixedApplication final : public Application {
       }
 
       sharedTaskIndex.store(0, std::memory_order::relaxed);
-      std::fill(image.pixels.begin(), image.pixels.end(), 0);
 
       std::cout << "jobDescription.tasks.size() = " << jobDescription.tasks.size() << std::endl;
-
-      const auto now = std::chrono::steady_clock::now();
-      const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - jobStartTs);
-      std::cout << "Jobs ended: " << elapsed << std::endl;
     });
 
     // 2. second pass - image rendering
     std::barrier jobIdleThreadBarrier(workerCount, [&cv_any, &cv_m, &jobStatus, &jobStartTs]() {
-      {
+            {
         std::lock_guard<std::mutex> lk(cv_m);
         jobStatus = prt::JobStatus::kWaiting;
       }
@@ -140,9 +131,8 @@ class MixedApplication final : public Application {
     // second pass is to render the image
     for (int i{}; i < workerCount; i++) {
       workers.emplace_back(
-          [&jobDescription, &hitscanJobBeginThreadBarrier, &intermediateThreadBarrier, &jobIdleThreadBarrier, &cv_any,
-           &cv_m,
-           &jobStatus](std::stop_token stoken, prt::Scene* const& activeScene, prt::SceneContext const& context) {
+          [&jobDescription, &jobBeginThreadBarrier, &jobIdleThreadBarrier, &cv_any, &cv_m, &jobStatus](
+              std::stop_token stoken, prt::Scene* const& activeScene, prt::SceneContext const& context) {
             while (!stoken.stop_requested()) {
               // PHASE 1: render the hit tests
               const bool success = [&cv_any, &cv_m, &stoken, &jobStatus]() {
@@ -151,39 +141,16 @@ class MixedApplication final : public Application {
               }();
 
               if (success) {
-                hitscanJobBeginThreadBarrier.arrive_and_wait();
+                jobBeginThreadBarrier.arrive_and_wait();
               } else {
-                hitscanJobBeginThreadBarrier.arrive_and_drop();
-                intermediateThreadBarrier.arrive_and_drop();
-                jobIdleThreadBarrier.arrive_and_wait();
+                jobBeginThreadBarrier.arrive_and_drop();
+                jobIdleThreadBarrier.arrive_and_drop();
                 return;
               }
 
               const auto dx = 1.0f / image.size.x;
 
               int taskIndex = sharedTaskIndex.fetch_add(1, std::memory_order::relaxed);
-              while (std::cmp_less(taskIndex, jobDescription.tasks.size())) {
-                auto& task = jobDescription.tasks.at(taskIndex);
-
-                for (int yi = task.y0; yi < task.y1; yi++) {
-                  for (int xi = task.x0; xi < task.x1; xi++) {
-                    const glm::vec3 position = camera.Position();
-                    const glm::vec3 direction = glm::normalize(camera.Ray(-0.5f + xi * dx, -0.5f + yi * dx));
-
-                    const prt::Ray ray(position, direction);
-
-                    const auto index = (yi * image.size.x) + (xi);
-                    image.hits.at(index) = prt::TestRay(activeScene, &context, &ray, context.depthLimit - 1);
-                  }
-                }
-
-                taskIndex = sharedTaskIndex.fetch_add(1, std::memory_order::relaxed);
-              }
-
-              // wait for synchronization among the threads
-              intermediateThreadBarrier.arrive_and_wait();
-
-              taskIndex = sharedTaskIndex.fetch_add(1, std::memory_order::relaxed);
               while (std::cmp_less(taskIndex, jobDescription.tasks.size())) {
                 auto& task = jobDescription.tasks.at(taskIndex);
 
@@ -236,7 +203,33 @@ class MixedApplication final : public Application {
         [[maybe_unused]] auto event = eventQueue.front();
         eventQueue.pop();
 
+        std::fill(image.hits.begin(), image.hits.end(), prt::HitStatus::kMiss);
+        std::fill(image.pixels.begin(), image.pixels.end(), 0);
+
         jobDescription = prt::utils::getJobDescription(image.size.x, kJobCount);
+
+        const auto dx = 1.0f / image.size.x;
+
+        sharedTaskIndex.store(0);
+
+        int taskIndex = sharedTaskIndex.fetch_add(1, std::memory_order::relaxed);
+        while (std::cmp_less(taskIndex, jobDescription.tasks.size())) {
+          auto& task = jobDescription.tasks.at(taskIndex);
+
+          for (int yi = task.y0; yi < task.y1; yi++) {
+            for (int xi = task.x0; xi < task.x1; xi++) {
+              const glm::vec3 position = camera.Position();
+              const glm::vec3 direction = glm::normalize(camera.Ray(-0.5f + xi * dx, -0.5f + yi * dx));
+
+              const prt::Ray ray(position, direction);
+
+              const auto index = (yi * image.size.x) + (xi);
+              image.hits.at(index) = prt::TestRay(activeScene, &sceneContext, &ray, sceneContext.depthLimit - 1);
+            }
+          }
+
+          taskIndex = sharedTaskIndex.fetch_add(1, std::memory_order::relaxed);
+        }
 
         // begin worker threads
         {

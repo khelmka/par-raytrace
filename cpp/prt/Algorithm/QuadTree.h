@@ -10,25 +10,28 @@
 
 namespace prt {
 struct BoundingBox {
-  glm::ivec2 bottomLeft, topRight;
+  BoundingBox() = default;
+  BoundingBox(glm::ivec2 t_bottomLeft, glm::ivec2 t_topRight) : bottomLeft(t_bottomLeft), topRight(t_topRight) {}
+
+  glm::ivec2 bottomLeft{}, topRight{};
 };
 
 struct QuadTree {
   // contains 256 pixels max
   static constexpr int kCapacity = 256;
 
-  BoundingBox bb{};
+  BoundingBox bb;
   bool subdivided{};
 
   int count{};
 
-  std::unique_ptr<QuadTree> topLeft, topRight, bottomLeft, bottomRight;
+  std::unique_ptr<QuadTree> topLeft{}, topRight{}, bottomLeft{}, bottomRight{};
 
  public:
   QuadTree(BoundingBox t_bb, const prt::Image* const image) : bb(t_bb), count(0) {
     for (int x = bb.bottomLeft.x; x < bb.topRight.x; x++) {
       for (int y = bb.bottomLeft.y; y < bb.topRight.y; y++) {
-        count = count + (image->hits.at(x + y * image->size.x) == prt::HitStatus::kHit);
+        count = count + (image->hits.at(y * image->size.x + x) == prt::HitStatus::kHit);
       }
     }
 
